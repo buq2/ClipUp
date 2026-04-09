@@ -11,15 +11,24 @@ let ffmpeg = null;
 let ffmpegLoaded = false;
 let sourceFile = null;
 let remoteFfmpegAssets = null;
+let timelineInteraction = null;
+
+const MIN_TRIM_DURATION = 0.1;
+const TIMELINE_DRAG_THRESHOLD_PX = 4;
 
 // --- DOM ---
 const dropZone = document.getElementById('dropZone');
 const fileInput = document.getElementById('fileInput');
 const editor = document.getElementById('editor');
 const video = document.getElementById('videoPlayer');
+const trimTimeline = document.getElementById('trimTimeline');
 const rangeStart = document.getElementById('rangeStart');
 const rangeEnd = document.getElementById('rangeEnd');
 const rangeHighlight = document.getElementById('rangeHighlight');
+const rangeStartHandle = document.getElementById('rangeStartHandle');
+const rangeEndHandle = document.getElementById('rangeEndHandle');
+const playhead = document.getElementById('playhead');
+const timelineScaleStops = Array.from(document.querySelectorAll('[data-scale-stop]'));
 const startLabel = document.getElementById('startLabel');
 const endLabel = document.getElementById('endLabel');
 const durationLabel = document.getElementById('durationLabel');
@@ -150,8 +159,9 @@ copyLinkBtn.addEventListener('click', () => {
 
 // --- Helpers ---
 function formatTime(seconds) {
-  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
-  const s = (seconds % 60).toFixed(1).padStart(4, '0');
+  const safeSeconds = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  const m = Math.floor(safeSeconds / 60).toString().padStart(2, '0');
+  const s = (safeSeconds % 60).toFixed(1).padStart(4, '0');
   return `${m}:${s}`;
 }
 
@@ -235,22 +245,241 @@ async function getFfmpegAssets() {
   return remoteFfmpegAssets;
 }
 
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function getTimelineDuration() {
+  return parseFloat(rangeStart.max) || video.duration || 0;
+}
+
+function getTrimRange() {
+  return {
+    start: parseFloat(rangeStart.value) || 0,
+    end: parseFloat(rangeEnd.value) || 0,
+  };
+}
+
+function getMinTrimDuration() {
+  const duration = getTimelineDuration();
+  return duration > 0 ? Math.min(MIN_TRIM_DURATION, duration) : MIN_TRIM_DURATION;
+}
+
+function normalizeTrimRange(start, end) {
+  const duration = getTimelineDuration();
+  if (duration <= 0) {
+    return { start: 0, end: 0 };
+  }
+
+  let nextStart = clamp(Number.isFinite(start) ? start : 0, 0, duration);
+  let nextEnd = clamp(Number.isFinite(end) ? end : duration, 0, duration);
+
+  const minDuration = getMinTrimDuration();
+  if (nextEnd - nextStart < minDuration) {
+    nextEnd = Math.min(duration, nextStart + minDuration);
+    nextStart = Math.max(0, Math.min(nextStart, nextEnd - minDuration));
+  }
+
+  return { start: nextStart, end: nextEnd };
+}
+
 function updateRangeHighlight() {
-  const max = parseFloat(rangeStart.max) || 1;
-  const startPct = (parseFloat(rangeStart.value) / max) * 100;
-  const endPct = (parseFloat(rangeEnd.value) / max) * 100;
-  rangeHighlight.style.left = startPct + '%';
-  rangeHighlight.style.width = (endPct - startPct) + '%';
+  const duration = getTimelineDuration();
+  if (duration <= 0) {
+    rangeHighlight.style.left = '0%';
+    rangeHighlight.style.width = '0%';
+    return;
+  }
+
+  const { start, end } = getTrimRange();
+  const startPct = (start / duration) * 100;
+  const endPct = (end / duration) * 100;
+
+  rangeHighlight.style.left = `${startPct}%`;
+  rangeHighlight.style.width = `${Math.max(0, endPct - startPct)}%`;
+}
+
+function updateTimelineScale() {
+  const duration = getTimelineDuration();
+  timelineScaleStops.forEach((label) => {
+    const ratio = parseFloat(label.dataset.scaleStop || '0') || 0;
+    label.textContent = formatTime(duration * ratio);
+  });
+}
+
+function updatePlayhead() {
+  const duration = getTimelineDuration();
+  const currentTime = duration > 0 ? clamp(video.currentTime || 0, 0, duration) : 0;
+  playhead.style.left = `${duration > 0 ? (currentTime / duration) * 100 : 0}%`;
 }
 
 function updateLabels() {
-  const s = parseFloat(rangeStart.value);
-  const e = parseFloat(rangeEnd.value);
-  startLabel.textContent = formatTime(s);
-  endLabel.textContent = formatTime(e);
-  const trimDuration = Math.max(0, e - s);
-  durationLabel.textContent = `Duration: ${formatTime(trimDuration)}`;
+  const { start, end } = getTrimRange();
+  startLabel.textContent = formatTime(start);
+  endLabel.textContent = formatTime(end);
+  durationLabel.textContent = `Duration: ${formatTime(Math.max(0, end - start))}`;
   updateRangeHighlight();
+}
+
+function setTrimRange(start, end) {
+  const nextRange = normalizeTrimRange(start, end);
+  rangeStart.value = nextRange.start;
+  rangeEnd.value = nextRange.end;
+  updateLabels();
+  return nextRange;
+}
+
+function setTrimStart(start) {
+  const { end } = getTrimRange();
+  const minDuration = getMinTrimDuration();
+  return setTrimRange(
+    clamp(Number.isFinite(start) ? start : 0, 0, Math.max(0, end - minDuration)),
+    end,
+  );
+}
+
+function setTrimEnd(end) {
+  const duration = getTimelineDuration();
+  const { start } = getTrimRange();
+  const minDuration = getMinTrimDuration();
+  return setTrimRange(
+    start,
+    clamp(Number.isFinite(end) ? end : duration, Math.min(duration, start + minDuration), duration),
+  );
+}
+
+function moveTrimStartTo(start) {
+  const duration = getTimelineDuration();
+  const minDuration = getMinTrimDuration();
+  const { end } = getTrimRange();
+  const nextStart = clamp(Number.isFinite(start) ? start : 0, 0, duration);
+  const nextEnd = Math.max(end, Math.min(duration, nextStart + minDuration));
+  return setTrimRange(nextStart, nextEnd);
+}
+
+function moveTrimEndTo(end) {
+  const duration = getTimelineDuration();
+  const minDuration = getMinTrimDuration();
+  const { start } = getTrimRange();
+  const nextEnd = clamp(Number.isFinite(end) ? end : duration, 0, duration);
+  const nextStart = Math.min(start, Math.max(0, nextEnd - minDuration));
+  return setTrimRange(nextStart, nextEnd);
+}
+
+function getTimelineTimeFromClientX(clientX) {
+  const duration = getTimelineDuration();
+  if (!trimTimeline || duration <= 0) return 0;
+
+  const rect = trimTimeline.getBoundingClientRect();
+  if (!rect.width) return 0;
+
+  const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+  return ratio * duration;
+}
+
+function seekVideo(time) {
+  const duration = getTimelineDuration();
+  if (duration <= 0) return;
+
+  video.currentTime = clamp(Number.isFinite(time) ? time : 0, 0, duration);
+  updatePlayhead();
+}
+
+function stopTimelineInteraction(pointerId) {
+  if (!timelineInteraction || (pointerId !== undefined && pointerId !== timelineInteraction.pointerId)) {
+    return;
+  }
+
+  const interaction = timelineInteraction;
+  timelineInteraction = null;
+  trimTimeline.classList.remove('is-dragging');
+  window.removeEventListener('pointermove', handleTimelinePointerMove);
+  window.removeEventListener('pointerup', handleTimelinePointerUp);
+  window.removeEventListener('pointercancel', handleTimelinePointerUp);
+
+  if (interaction.mode === 'draw') {
+    if (!interaction.hasMoved) {
+      setTrimRange(interaction.initialRange.start, interaction.initialRange.end);
+      seekVideo(interaction.anchorTime);
+      return;
+    }
+
+    const { start } = getTrimRange();
+    seekVideo(start);
+    return;
+  }
+
+  const activeTime = interaction.mode === 'resize-start'
+    ? parseFloat(rangeStart.value)
+    : parseFloat(rangeEnd.value);
+  seekVideo(activeTime);
+}
+
+function handleTimelinePointerMove(event) {
+  if (!timelineInteraction || event.pointerId !== timelineInteraction.pointerId) {
+    return;
+  }
+
+  event.preventDefault();
+  const time = getTimelineTimeFromClientX(event.clientX);
+
+  if (timelineInteraction.mode === 'draw') {
+    if (Math.abs(event.clientX - timelineInteraction.startX) >= TIMELINE_DRAG_THRESHOLD_PX) {
+      timelineInteraction.hasMoved = true;
+    }
+
+    if (!timelineInteraction.hasMoved) {
+      return;
+    }
+
+    setTrimRange(
+      Math.min(timelineInteraction.anchorTime, time),
+      Math.max(timelineInteraction.anchorTime, time),
+    );
+    return;
+  }
+
+  if (timelineInteraction.mode === 'resize-start') {
+    setTrimStart(time);
+    return;
+  }
+
+  setTrimEnd(time);
+}
+
+function handleTimelinePointerUp(event) {
+  stopTimelineInteraction(event.pointerId);
+}
+
+function startTimelineInteraction(mode, event) {
+  if ((event.pointerType === 'mouse' && event.button !== 0) || getTimelineDuration() <= 0) {
+    return;
+  }
+
+  event.preventDefault();
+  const anchorTime = getTimelineTimeFromClientX(event.clientX);
+
+  timelineInteraction = {
+    mode,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    anchorTime,
+    hasMoved: false,
+    initialRange: getTrimRange(),
+  };
+
+  trimTimeline.classList.add('is-dragging');
+  window.addEventListener('pointermove', handleTimelinePointerMove);
+  window.addEventListener('pointerup', handleTimelinePointerUp);
+  window.addEventListener('pointercancel', handleTimelinePointerUp);
+}
+
+function handleTimelinePointerDown(event) {
+  if (event.target === rangeStartHandle || event.target === rangeEndHandle) {
+    return;
+  }
+
+  startTimelineInteraction('draw', event);
 }
 
 function showStatus(msg, progress) {
@@ -265,6 +494,22 @@ function showStatus(msg, progress) {
 function hideStatus() {
   status.classList.add('hidden');
 }
+
+trimTimeline.addEventListener('pointerdown', handleTimelinePointerDown);
+rangeStartHandle.addEventListener('pointerdown', (event) => {
+  event.stopPropagation();
+  startTimelineInteraction('resize-start', event);
+});
+rangeEndHandle.addEventListener('pointerdown', (event) => {
+  event.stopPropagation();
+  startTimelineInteraction('resize-end', event);
+});
+video.addEventListener('loadedmetadata', updatePlayhead);
+video.addEventListener('timeupdate', updatePlayhead);
+video.addEventListener('seeking', updatePlayhead);
+updateTimelineScale();
+updateLabels();
+updatePlayhead();
 
 // --- Drop zone ---
 dropZone.addEventListener('click', () => fileInput.click());
@@ -311,46 +556,36 @@ function loadVideo(file) {
     rangeEnd.value = dur;
     rangeStart.step = 0.1;
     rangeEnd.step = 0.1;
+    updateTimelineScale();
     updateLabels();
+    updatePlayhead();
   }, { once: true });
 }
 
-// --- Range sliders ---
+// --- Range state ---
 rangeStart.addEventListener('input', () => {
-  const s = parseFloat(rangeStart.value);
-  const e = parseFloat(rangeEnd.value);
-  if (s >= e) rangeStart.value = Math.max(0, e - 0.1);
-  updateLabels();
+  setTrimStart(parseFloat(rangeStart.value));
 });
 
 rangeEnd.addEventListener('input', () => {
-  const s = parseFloat(rangeStart.value);
-  const e = parseFloat(rangeEnd.value);
-  if (e <= s) rangeEnd.value = Math.min(parseFloat(rangeEnd.max), s + 0.1);
-  updateLabels();
+  setTrimEnd(parseFloat(rangeEnd.value));
 });
 
 // --- Trim buttons ---
 setStartBtn.addEventListener('click', () => {
-  rangeStart.value = video.currentTime;
-  const e = parseFloat(rangeEnd.value);
-  if (video.currentTime >= e) rangeEnd.value = Math.min(parseFloat(rangeEnd.max), video.currentTime + 0.1);
-  updateLabels();
+  moveTrimStartTo(video.currentTime);
 });
 
 setEndBtn.addEventListener('click', () => {
-  rangeEnd.value = video.currentTime;
-  const s = parseFloat(rangeStart.value);
-  if (video.currentTime <= s) rangeStart.value = Math.max(0, video.currentTime - 0.1);
-  updateLabels();
+  moveTrimEndTo(video.currentTime);
 });
 
 previewBtn.addEventListener('click', () => {
-  const s = parseFloat(rangeStart.value);
-  video.currentTime = s;
+  const { start, end } = getTrimRange();
+  video.currentTime = start;
   video.play();
   const checkEnd = () => {
-    if (video.currentTime >= parseFloat(rangeEnd.value)) {
+    if (video.currentTime >= end) {
       video.pause();
       video.removeEventListener('timeupdate', checkEnd);
     }
@@ -360,6 +595,7 @@ previewBtn.addEventListener('click', () => {
 
 // --- Upload another ---
 uploadAnotherBtn.addEventListener('click', () => {
+  stopTimelineInteraction();
   editor.classList.add('hidden');
   dropZone.classList.remove('hidden');
   result.classList.add('hidden');
@@ -367,6 +603,13 @@ uploadAnotherBtn.addEventListener('click', () => {
   video.src = '';
   sourceFile = null;
   fileInput.value = '';
+  rangeStart.max = 0;
+  rangeEnd.max = 0;
+  rangeStart.value = 0;
+  rangeEnd.value = 0;
+  updateTimelineScale();
+  updateLabels();
+  updatePlayhead();
 });
 
 // --- FFmpeg loading ---
