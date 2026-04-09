@@ -34,6 +34,7 @@ const progressFill = document.getElementById('progressFill');
 const result = document.getElementById('result');
 const resultLink = document.getElementById('resultLink');
 const uploadAnotherBtn = document.getElementById('uploadAnother');
+const configSection = document.querySelector('.config-section');
 const workerUrlInput = document.getElementById('workerUrl');
 const saveConfigBtn = document.getElementById('saveConfig');
 const copyLinkBtn = document.getElementById('copyLink');
@@ -131,6 +132,10 @@ function getExtension(filename) {
 
 function isLocalOrigin() {
   return ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+}
+
+if (!isLocalOrigin()) {
+  configSection.classList.add('hidden');
 }
 
 function normalizeWorkerUrl(value) {
