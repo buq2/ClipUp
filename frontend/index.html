@@ -38,48 +38,55 @@
 
     <div id="dropZone" class="drop-zone">
       <span class="drop-zone__icon">&#127909;</span>
-      <p>Drag & drop your video here<br>or click to browse</p>
-      <input type="file" id="fileInput" accept="video/*" hidden>
+      <p>Drag & drop one video or multiple images here<br>or click to browse</p>
+      <input type="file" id="fileInput" accept="video/*,image/*" multiple hidden>
     </div>
 
     <div id="editor" class="editor hidden">
-      <video id="videoPlayer" controls></video>
+      <div id="videoEditor">
+        <video id="videoPlayer" controls></video>
 
-      <div class="trim-controls">
-        <div class="time-labels">
-          <span id="startLabel">00:00.0</span>
-          <span id="durationLabel"></span>
-          <span id="endLabel">00:00.0</span>
-        </div>
-        <div class="range-container">
-          <div id="trimTimeline" class="trim-timeline" aria-label="Trim selection timeline">
-            <div class="trim-track"></div>
-            <div id="rangeHighlight" class="range-highlight">
-              <button id="rangeStartHandle" type="button" class="trim-handle trim-handle-start" aria-label="Adjust trim start"></button>
-              <button id="rangeEndHandle" type="button" class="trim-handle trim-handle-end" aria-label="Adjust trim end"></button>
+        <div class="trim-controls">
+          <div class="time-labels">
+            <span id="startLabel">00:00.0</span>
+            <span id="durationLabel"></span>
+            <span id="endLabel">00:00.0</span>
+          </div>
+          <div class="range-container">
+            <div id="trimTimeline" class="trim-timeline" aria-label="Trim selection timeline">
+              <div class="trim-track"></div>
+              <div id="rangeHighlight" class="range-highlight">
+                <button id="rangeStartHandle" type="button" class="trim-handle trim-handle-start" aria-label="Adjust trim start"></button>
+                <button id="rangeEndHandle" type="button" class="trim-handle trim-handle-end" aria-label="Adjust trim end"></button>
+              </div>
+              <div id="playhead" class="playhead" aria-hidden="true"></div>
             </div>
-            <div id="playhead" class="playhead" aria-hidden="true"></div>
+            <div class="timeline-scale" aria-hidden="true">
+              <span data-scale-stop="0">00:00.0</span>
+              <span data-scale-stop="0.25">00:00.0</span>
+              <span data-scale-stop="0.5">00:00.0</span>
+              <span data-scale-stop="0.75">00:00.0</span>
+              <span data-scale-stop="1">00:00.0</span>
+            </div>
+            <input type="range" id="rangeStart" min="0" max="100" step="0.1" value="0" hidden>
+            <input type="range" id="rangeEnd" min="0" max="100" step="0.1" value="100" hidden>
           </div>
-          <div class="timeline-scale" aria-hidden="true">
-            <span data-scale-stop="0">00:00.0</span>
-            <span data-scale-stop="0.25">00:00.0</span>
-            <span data-scale-stop="0.5">00:00.0</span>
-            <span data-scale-stop="0.75">00:00.0</span>
-            <span data-scale-stop="1">00:00.0</span>
+          <p class="timeline-hint">Drag on the timeline to select a clip, then drag either handle to fine-tune it.</p>
+          <div class="trim-buttons">
+            <button id="setStart" class="btn btn-sm">Set start to current time</button>
+            <button id="setEnd" class="btn btn-sm">Set end to current time</button>
+            <button id="previewTrim" class="btn btn-sm">Preview trimmed section</button>
           </div>
-          <input type="range" id="rangeStart" min="0" max="100" step="0.1" value="0" hidden>
-          <input type="range" id="rangeEnd" min="0" max="100" step="0.1" value="100" hidden>
-        </div>
-        <p class="timeline-hint">Drag on the timeline to select a clip, then drag either handle to fine-tune it.</p>
-        <div class="trim-buttons">
-          <button id="setStart" class="btn btn-sm">Set start to current time</button>
-          <button id="setEnd" class="btn btn-sm">Set end to current time</button>
-          <button id="previewTrim" class="btn btn-sm">Preview trimmed section</button>
         </div>
       </div>
 
+      <div id="imageEditor" class="image-editor hidden">
+        <p id="imageSummary" class="image-summary"></p>
+        <div id="imageGrid" class="image-grid"></div>
+      </div>
+
       <div class="upload-section">
-        <input type="text" id="clipName" placeholder="Add a label (e.g. your name)" class="input-name" autocomplete="off">
+        <input type="text" id="clipName" placeholder="Add a label or filename prefix (e.g. your name)" class="input-name" autocomplete="off">
         <button id="trimUpload" class="btn btn-primary">Trim & Upload</button>
       </div>
 
@@ -91,9 +98,10 @@
       </div>
 
       <div id="result" class="result hidden">
-        <p>Upload complete!</p>
+        <p id="resultTitle">Upload complete!</p>
         <a id="resultLink" href="#" target="_blank">View on Google Drive</a>
-        <button id="uploadAnother" class="btn btn-sm">Upload another clip</button>
+        <ul id="resultList" class="result-list hidden"></ul>
+        <button id="uploadAnother" class="btn btn-sm">Upload another file</button>
       </div>
     </div>
 

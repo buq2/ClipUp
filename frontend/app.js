@@ -10,8 +10,13 @@ async function fetchFile(file) {
 let ffmpeg = null;
 let ffmpegLoaded = false;
 let sourceFile = null;
+let sourceMode = null;
+let imageFiles = [];
+let imagePreviewUrls = [];
+let activeVideoUrl = '';
 let remoteFfmpegAssets = null;
 let timelineInteraction = null;
+let ffmpegProgressLabel = 'Trimming...';
 
 const MIN_TRIM_DURATION = 0.1;
 const TIMELINE_DRAG_THRESHOLD_PX = 4;
@@ -20,7 +25,11 @@ const TIMELINE_DRAG_THRESHOLD_PX = 4;
 const dropZone = document.getElementById('dropZone');
 const fileInput = document.getElementById('fileInput');
 const editor = document.getElementById('editor');
+const videoEditor = document.getElementById('videoEditor');
+const imageEditor = document.getElementById('imageEditor');
 const video = document.getElementById('videoPlayer');
+const imageSummary = document.getElementById('imageSummary');
+const imageGrid = document.getElementById('imageGrid');
 const trimTimeline = document.getElementById('trimTimeline');
 const rangeStart = document.getElementById('rangeStart');
 const rangeEnd = document.getElementById('rangeEnd');
@@ -41,7 +50,9 @@ const status = document.getElementById('status');
 const statusText = document.getElementById('statusText');
 const progressFill = document.getElementById('progressFill');
 const result = document.getElementById('result');
+const resultTitle = document.getElementById('resultTitle');
 const resultLink = document.getElementById('resultLink');
+const resultList = document.getElementById('resultList');
 const uploadAnotherBtn = document.getElementById('uploadAnother');
 const configSection = document.querySelector('.config-section');
 const workerUrlInput = document.getElementById('workerUrl');
@@ -164,9 +175,30 @@ function formatTime(seconds) {
   return `${m}:${s}`;
 }
 
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / (1024 ** exponent);
+  return `${value >= 10 || exponent === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[exponent]}`;
+}
+
 function getExtension(filename) {
   const dot = filename.lastIndexOf('.');
   return dot >= 0 ? filename.substring(dot) : '.mp4';
+}
+
+function getFileKind(file) {
+  if (!file) return 'unknown';
+
+  const type = (file.type || '').toLowerCase();
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('image/')) return 'image';
+
+  const name = (file.name || '').toLowerCase();
+  if (/\.(mp4|mov|m4v|webm|avi|mkv)$/i.test(name)) return 'video';
+  if (/\.(jpg|jpeg|png|gif|webp|bmp|heic|heif|avif)$/i.test(name)) return 'image';
+  return 'unknown';
 }
 
 function isLocalOrigin() {
@@ -242,6 +274,141 @@ async function getFfmpegAssets() {
   }
 
   return remoteFfmpegAssets;
+}
+
+function clearVideoSource() {
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+
+  if (activeVideoUrl) {
+    URL.revokeObjectURL(activeVideoUrl);
+    activeVideoUrl = '';
+  }
+}
+
+function clearImagePreviews() {
+  imagePreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+  imagePreviewUrls = [];
+}
+
+function resetResultView() {
+  result.classList.add('hidden');
+  resultTitle.textContent = 'Upload complete!';
+  resultLink.href = '#';
+  resultLink.textContent = 'View on Google Drive';
+  resultLink.classList.remove('hidden');
+  resultList.innerHTML = '';
+  resultList.classList.add('hidden');
+}
+
+function showUploadResult(title, uploads) {
+  hideStatus();
+  result.classList.remove('hidden');
+  resultTitle.textContent = title;
+  resultList.innerHTML = '';
+
+  const entries = uploads.filter((upload) => upload && upload.name);
+  const shouldShowList = entries.length > 1;
+
+  if (entries.length === 1 && entries[0].link) {
+    resultLink.href = entries[0].link;
+    resultLink.classList.remove('hidden');
+  } else {
+    resultLink.classList.add('hidden');
+  }
+
+  if (shouldShowList) {
+    entries.forEach((upload) => {
+      const li = document.createElement('li');
+      if (upload.link) {
+        const link = document.createElement('a');
+        link.href = upload.link;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = upload.name;
+        li.appendChild(link);
+      } else {
+        li.textContent = upload.name;
+      }
+      resultList.appendChild(li);
+    });
+    resultList.classList.remove('hidden');
+  } else {
+    resultList.classList.add('hidden');
+  }
+}
+
+function updatePrimaryActionLabel() {
+  trimUploadBtn.textContent = sourceMode === 'images'
+    ? (imageFiles.length > 1 ? `Upload ${imageFiles.length} Images` : 'Upload Image')
+    : 'Trim & Upload';
+}
+
+function setSourceMode(mode) {
+  sourceMode = mode;
+  videoEditor.classList.toggle('hidden', mode !== 'video');
+  imageEditor.classList.toggle('hidden', mode !== 'images');
+  updatePrimaryActionLabel();
+}
+
+function renderImageSelection() {
+  const totalBytes = imageFiles.reduce((sum, file) => sum + file.size, 0);
+  imageSummary.textContent = `${imageFiles.length} image${imageFiles.length === 1 ? '' : 's'} selected • ${formatBytes(totalBytes)}`;
+  imageGrid.innerHTML = '';
+
+  imageFiles.forEach((file, index) => {
+    const card = document.createElement('div');
+    card.className = 'image-card';
+
+    const img = document.createElement('img');
+    img.src = imagePreviewUrls[index];
+    img.alt = file.name;
+    img.loading = 'lazy';
+    card.appendChild(img);
+
+    const meta = document.createElement('div');
+    meta.className = 'image-card__meta';
+
+    const name = document.createElement('span');
+    name.className = 'image-card__name';
+    name.textContent = file.name;
+    meta.appendChild(name);
+
+    const size = document.createElement('span');
+    size.className = 'image-card__size';
+    size.textContent = formatBytes(file.size);
+    meta.appendChild(size);
+
+    card.appendChild(meta);
+    imageGrid.appendChild(card);
+  });
+}
+
+function resetSelectionState() {
+  stopTimelineInteraction();
+  clearVideoSource();
+  clearImagePreviews();
+  sourceFile = null;
+  sourceMode = null;
+  imageFiles = [];
+  fileInput.value = '';
+
+  rangeStart.max = 0;
+  rangeEnd.max = 0;
+  rangeStart.value = 0;
+  rangeEnd.value = 0;
+  updateTimelineScale();
+  updateLabels();
+  updatePlayhead();
+
+  imageSummary.textContent = '';
+  imageGrid.innerHTML = '';
+  setSourceMode('video');
+}
+
+function buildUploadFilename(originalName, label) {
+  return label ? `${label}_${originalName}` : originalName;
 }
 
 function clamp(value, min, max) {
@@ -518,6 +685,8 @@ rangeEndHandle.addEventListener('pointerdown', (event) => {
 video.addEventListener('loadedmetadata', updatePlayhead);
 video.addEventListener('timeupdate', updatePlayhead);
 video.addEventListener('seeking', updatePlayhead);
+setSourceMode('video');
+resetResultView();
 updateTimelineScale();
 updateLabels();
 updatePlayhead();
@@ -537,26 +706,52 @@ dropZone.addEventListener('dragleave', () => {
 dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropZone.classList.remove('drag-over');
-  const file = e.dataTransfer.files[0];
-  if (file) {
-    loadVideo(file);
+  const files = Array.from(e.dataTransfer.files || []);
+  if (files.length > 0) {
+    handleSelectedFiles(files);
   }
 });
 
 fileInput.addEventListener('change', () => {
-  if (fileInput.files[0]) {
-    loadVideo(fileInput.files[0]);
+  const files = Array.from(fileInput.files || []);
+  if (files.length > 0) {
+    handleSelectedFiles(files);
   }
 });
 
+function handleSelectedFiles(files) {
+  const kinds = files.map(getFileKind);
+  const videos = files.filter((_, index) => kinds[index] === 'video');
+  const images = files.filter((_, index) => kinds[index] === 'image');
+
+  if (videos.length === 1 && images.length === 0 && files.length === 1) {
+    loadVideo(videos[0]);
+    return;
+  }
+
+  if (images.length === files.length && images.length > 0) {
+    loadImages(images);
+    return;
+  }
+
+  if (videos.length > 1) {
+    alert('Please select one video at a time. Multiple image uploads are supported.');
+    return;
+  }
+
+  alert('Select either one video or one or more images. Mixed selections are not supported.');
+}
+
 // --- Video loading ---
 function loadVideo(file) {
+  resetSelectionState();
+  setSourceMode('video');
   sourceFile = file;
-  const url = URL.createObjectURL(file);
-  video.src = url;
+  activeVideoUrl = URL.createObjectURL(file);
+  video.src = activeVideoUrl;
   editor.classList.remove('hidden');
   dropZone.classList.add('hidden');
-  result.classList.add('hidden');
+  resetResultView();
   hideStatus();
 
   video.addEventListener('loadedmetadata', () => {
@@ -571,6 +766,18 @@ function loadVideo(file) {
     updateLabels();
     updatePlayhead();
   }, { once: true });
+}
+
+function loadImages(files) {
+  resetSelectionState();
+  setSourceMode('images');
+  imageFiles = files;
+  imagePreviewUrls = files.map((file) => URL.createObjectURL(file));
+  renderImageSelection();
+  editor.classList.remove('hidden');
+  dropZone.classList.add('hidden');
+  resetResultView();
+  hideStatus();
 }
 
 // --- Range state ---
@@ -606,21 +813,11 @@ previewBtn.addEventListener('click', () => {
 
 // --- Upload another ---
 uploadAnotherBtn.addEventListener('click', () => {
-  stopTimelineInteraction();
+  resetSelectionState();
   editor.classList.add('hidden');
   dropZone.classList.remove('hidden');
-  result.classList.add('hidden');
+  resetResultView();
   hideStatus();
-  video.src = '';
-  sourceFile = null;
-  fileInput.value = '';
-  rangeStart.max = 0;
-  rangeEnd.max = 0;
-  rangeStart.value = 0;
-  rangeEnd.value = 0;
-  updateTimelineScale();
-  updateLabels();
-  updatePlayhead();
 });
 
 // --- FFmpeg loading ---
@@ -631,11 +828,47 @@ async function loadFFmpeg() {
   const { FFmpeg } = FFmpegWASM;
   ffmpeg = new FFmpeg();
   ffmpeg.on('progress', ({ progress }) => {
-    showStatus('Trimming...', Math.round(progress * 100));
+    showStatus(ffmpegProgressLabel, Math.round(progress * 100));
   });
 
   await ffmpeg.load(await getFfmpegAssets());
   ffmpegLoaded = true;
+}
+
+function getVideoTrimJob(inputName, startTime, duration) {
+  const ext = getExtension(sourceFile.name);
+  const outputName = `output${ext}`;
+  return {
+    outputExt: ext,
+    outputName,
+    mimeType: sourceFile.type || 'video/mp4',
+    statusLabel: 'Trimming...',
+    args: [
+      '-ss', startTime.toString(),
+      '-i', inputName,
+      '-t', duration.toString(),
+      '-c', 'copy',
+      '-avoid_negative_ts', 'make_zero',
+      outputName,
+    ],
+  };
+}
+
+async function deleteFfmpegFile(path) {
+  if (!path) return;
+
+  try {
+    await ffmpeg.deleteFile(path);
+  } catch {
+    // Ignore cleanup failures when the file does not exist.
+  }
+}
+
+async function runFfmpeg(args, failureMessage) {
+  const exitCode = await ffmpeg.exec(args);
+  if (exitCode !== 0) {
+    throw new Error(failureMessage);
+  }
 }
 
 // --- Trim & Upload ---
@@ -646,57 +879,17 @@ trimUploadBtn.addEventListener('click', async () => {
     return;
   }
 
-  if (!sourceFile) return;
+  if (sourceMode === 'video' && !sourceFile) return;
+  if (sourceMode === 'images' && imageFiles.length === 0) return;
 
   trimUploadBtn.disabled = true;
 
   try {
-    // Load ffmpeg
-    await loadFFmpeg();
-
-    // Trim
-    const startTime = parseFloat(rangeStart.value);
-    const endTime = parseFloat(rangeEnd.value);
-    const duration = endTime - startTime;
-
-    if (duration <= 0) {
-      alert('Invalid trim range.');
-      trimUploadBtn.disabled = false;
-      return;
+    if (sourceMode === 'images') {
+      await uploadSelectedImages(workerUrl);
+    } else {
+      await trimAndUploadVideo(workerUrl);
     }
-
-    showStatus('Reading file...', 0);
-    const ext = getExtension(sourceFile.name);
-    const inputName = 'input' + ext;
-    const outputName = 'output' + ext;
-
-    await ffmpeg.writeFile(inputName, await fetchFile(sourceFile));
-
-    showStatus('Trimming...', 0);
-    await ffmpeg.exec([
-      '-ss', startTime.toString(),
-      '-i', inputName,
-      '-t', duration.toString(),
-      '-c', 'copy',
-      '-avoid_negative_ts', 'make_zero',
-      outputName,
-    ]);
-
-    const data = await ffmpeg.readFile(outputName);
-    const blob = new Blob([data.buffer], { type: sourceFile.type || 'video/mp4' });
-
-    // Clean up ffmpeg filesystem
-    await ffmpeg.deleteFile(inputName);
-    await ffmpeg.deleteFile(outputName);
-
-    // Upload
-    showStatus('Uploading...', 0);
-    const baseName = sourceFile.name.replace(/\.[^.]+$/, '');
-    const label = clipNameInput.value.trim();
-    const clipName = label ? `${label}_${baseName}${ext}` : sourceFile.name;
-
-    await uploadToWorker(workerUrl, blob, clipName, getUploadToken());
-
   } catch (err) {
     console.error(err);
     showStatus('Error: ' + err.message, 0);
@@ -705,7 +898,92 @@ trimUploadBtn.addEventListener('click', async () => {
   }
 });
 
-function uploadToWorker(workerUrl, blob, filename, uploadToken) {
+async function trimAndUploadVideo(workerUrl) {
+  await loadFFmpeg();
+
+  const startTime = parseFloat(rangeStart.value);
+  const endTime = parseFloat(rangeEnd.value);
+  const duration = endTime - startTime;
+
+  if (duration <= 0) {
+    throw new Error('Invalid trim range.');
+  }
+
+  showStatus('Reading file...', 0);
+  const ext = getExtension(sourceFile.name);
+  const inputName = 'input' + ext;
+  let outputName = '';
+
+  try {
+    await ffmpeg.writeFile(inputName, await fetchFile(sourceFile));
+
+    const trimJob = getVideoTrimJob(inputName, startTime, duration);
+    outputName = trimJob.outputName;
+
+    ffmpegProgressLabel = trimJob.statusLabel;
+    showStatus(trimJob.statusLabel, 0);
+    await runFfmpeg(trimJob.args, 'ffmpeg failed while trimming the video.');
+
+    const data = await ffmpeg.readFile(outputName);
+    const blob = new Blob([data.buffer], { type: trimJob.mimeType });
+
+    const baseName = sourceFile.name.replace(/\.[^.]+$/, '');
+    const label = clipNameInput.value.trim();
+    const clipName = buildUploadFilename(`${baseName}${trimJob.outputExt}`, label);
+
+    showStatus('Uploading...', 0);
+    const response = await uploadToWorker(
+      workerUrl,
+      blob,
+      clipName,
+      getUploadToken(),
+      (pct) => showStatus(`Uploading... ${pct}%`, pct),
+    );
+
+    showUploadResult('Upload complete!', [
+      { name: clipName, link: response.link || '' },
+    ]);
+  } finally {
+    ffmpegProgressLabel = 'Trimming...';
+    await deleteFfmpegFile(inputName);
+    await deleteFfmpegFile(outputName);
+  }
+}
+
+async function uploadSelectedImages(workerUrl) {
+  const uploads = [];
+  const uploadToken = getUploadToken();
+  const label = clipNameInput.value.trim();
+
+  for (const [index, file] of imageFiles.entries()) {
+    const filename = buildUploadFilename(file.name, label);
+    const startProgress = Math.round((index / imageFiles.length) * 100);
+    showStatus(`Uploading image ${index + 1} of ${imageFiles.length}...`, startProgress);
+
+    const response = await uploadToWorker(
+      workerUrl,
+      file,
+      filename,
+      uploadToken,
+      (pct) => {
+        const overall = Math.round(((index + (pct / 100)) / imageFiles.length) * 100);
+        showStatus(`Uploading image ${index + 1} of ${imageFiles.length}...`, overall);
+      },
+    );
+
+    uploads.push({
+      name: filename,
+      link: response.link || '',
+    });
+  }
+
+  showUploadResult(
+    `${imageFiles.length} image${imageFiles.length === 1 ? '' : 's'} uploaded!`,
+    uploads,
+  );
+}
+
+function uploadToWorker(workerUrl, blob, filename, uploadToken, onProgress) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append('video', blob, filename);
@@ -718,7 +996,9 @@ function uploadToWorker(workerUrl, blob, filename, uploadToken) {
     xhr.upload.addEventListener('progress', (e) => {
       if (e.lengthComputable) {
         const pct = Math.round((e.loaded / e.total) * 100);
-        showStatus(`Uploading... ${pct}%`, pct);
+        if (onProgress) {
+          onProgress(pct);
+        }
       }
     });
 
@@ -726,14 +1006,6 @@ function uploadToWorker(workerUrl, blob, filename, uploadToken) {
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           const resp = JSON.parse(xhr.responseText);
-          hideStatus();
-          result.classList.remove('hidden');
-          if (resp.link) {
-            resultLink.href = resp.link;
-            resultLink.classList.remove('hidden');
-          } else {
-            resultLink.classList.add('hidden');
-          }
           resolve(resp);
         } catch {
           reject(new Error('Invalid response from server'));

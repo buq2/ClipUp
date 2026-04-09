@@ -1,13 +1,13 @@
 # ClipUp
 
-Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the browser (no re-encoding) and uploaded to a shared Google Drive folder via a Cloudflare Worker.
+Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the browser and uploaded to a shared Google Drive folder via a Cloudflare Worker.
 
 ## How it works
 
-1. Jumper drops a video file onto the page
-2. Selects the relevant portion using trim controls
-3. ffmpeg.wasm trims the clip with `-c copy` (lossless, fast — cuts at nearest keyframes)
-4. Trimmed clip is uploaded to a Cloudflare Worker, which stores it in a daily `YYYY-MM-DD` folder in Google Drive
+1. Jumper drops one video or multiple image files onto the page
+2. Videos can be trimmed in the browser using the timeline controls
+3. ffmpeg.wasm trims videos with `-c copy` (lossless, fast — cuts at nearest keyframes)
+4. Selected files are uploaded to a Cloudflare Worker, which stores them in a daily `YYYY-MM-DD` folder in Google Drive
 
 ## Setup
 
