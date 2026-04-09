@@ -436,15 +436,18 @@ function handleTimelinePointerMove(event) {
       Math.min(timelineInteraction.anchorTime, time),
       Math.max(timelineInteraction.anchorTime, time),
     );
+    seekVideo(time);
     return;
   }
 
   if (timelineInteraction.mode === 'resize-start') {
     setTrimStart(time);
+    seekVideo(time);
     return;
   }
 
   setTrimEnd(time);
+  seekVideo(time);
 }
 
 function handleTimelinePointerUp(event) {
@@ -482,6 +485,14 @@ function handleTimelinePointerDown(event) {
   startTimelineInteraction('draw', event);
 }
 
+function handleTimelineMouseMove(event) {
+  if (timelineInteraction) {
+    return;
+  }
+
+  seekVideo(getTimelineTimeFromClientX(event.clientX));
+}
+
 function showStatus(msg, progress) {
   status.classList.remove('hidden');
   result.classList.add('hidden');
@@ -496,6 +507,7 @@ function hideStatus() {
 }
 
 trimTimeline.addEventListener('pointerdown', handleTimelinePointerDown);
+trimTimeline.addEventListener('mousemove', handleTimelineMouseMove);
 rangeStartHandle.addEventListener('pointerdown', (event) => {
   event.stopPropagation();
   startTimelineInteraction('resize-start', event);
