@@ -33,10 +33,28 @@ const resultLink = document.getElementById('resultLink');
 const uploadAnotherBtn = document.getElementById('uploadAnother');
 const workerUrlInput = document.getElementById('workerUrl');
 const saveConfigBtn = document.getElementById('saveConfig');
+const copyLinkBtn = document.getElementById('copyLink');
+const shareableLinkInfo = document.getElementById('shareableLinkInfo');
 
 // --- Config ---
+// URL hash can contain base64-encoded JSON config: #eyJ3b3JrZXIiOiJodHRwczovLy4uLiJ9
+// Config format: { "worker": "https://..." }
 const WORKER_URL_KEY = 'clipup_worker_url';
-workerUrlInput.value = localStorage.getItem(WORKER_URL_KEY) || '';
+const hashConfig = window.location.hash.slice(1);
+if (hashConfig) {
+  try {
+    const config = JSON.parse(atob(hashConfig));
+    if (config.worker) {
+      const url = config.worker.startsWith('http') ? config.worker : 'https://' + config.worker;
+      localStorage.setItem(WORKER_URL_KEY, url);
+      workerUrlInput.value = url;
+    }
+  } catch (e) {
+    console.warn('Invalid config in URL hash:', e);
+  }
+} else {
+  workerUrlInput.value = localStorage.getItem(WORKER_URL_KEY) || '';
+}
 
 saveConfigBtn.addEventListener('click', () => {
   let url = workerUrlInput.value.trim();
@@ -47,6 +65,22 @@ saveConfigBtn.addEventListener('click', () => {
   localStorage.setItem(WORKER_URL_KEY, url);
   saveConfigBtn.textContent = 'Saved!';
   setTimeout(() => saveConfigBtn.textContent = 'Save', 1500);
+});
+
+copyLinkBtn.addEventListener('click', () => {
+  const url = workerUrlInput.value.trim();
+  if (!url) {
+    alert('Set a worker URL first.');
+    return;
+  }
+  const config = btoa(JSON.stringify({ worker: url }));
+  const link = `${window.location.origin}${window.location.pathname}#${config}`;
+  navigator.clipboard.writeText(link).then(() => {
+    copyLinkBtn.textContent = 'Copied!';
+    setTimeout(() => copyLinkBtn.textContent = 'Copy shareable link', 1500);
+  });
+  shareableLinkInfo.textContent = link;
+  shareableLinkInfo.classList.remove('hidden');
 });
 
 // --- Helpers ---
@@ -108,7 +142,7 @@ dropZone.addEventListener('drop', (e) => {
   e.preventDefault();
   dropZone.classList.remove('drag-over');
   const file = e.dataTransfer.files[0];
-  if (file && file.type.startsWith('video/')) {
+  if (file) {
     loadVideo(file);
   }
 });
@@ -266,7 +300,6 @@ trimUploadBtn.addEventListener('click', async () => {
 
     // Upload
     showStatus('Uploading...', 0);
-    const ext = getExtension(sourceFile.name);
     const baseName = sourceFile.name.replace(/\.[^.]+$/, '');
     const label = clipNameInput.value.trim();
     const clipName = label ? `${label}_${baseName}${ext}` : sourceFile.name;
