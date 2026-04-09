@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">ClipUp social preview</title>
+  <desc id="desc">A social card showing the ClipUp brand, a trim timeline interface, and an upload flow to Google Drive.</desc>
+  <defs>
+    <linearGradient id="bg" x1="84" y1="56" x2="1104" y2="586" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#203e84"/>
+      <stop offset="0.45" stop-color="#14254d"/>
+      <stop offset="1" stop-color="#090f1f"/>
+    </linearGradient>
+    <radialGradient id="orbA" cx="0" cy="0" r="1" gradientTransform="translate(240 108) rotate(27) scale(440 260)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#90c2ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#90c2ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbB" cx="0" cy="0" r="1" gradientTransform="translate(1020 528) rotate(-20) scale(360 220)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#63d7ff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#63d7ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16213e"/>
+      <stop offset="1" stop-color="#0e1630"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6ca2ff"/>
+      <stop offset="1" stop-color="#89f2ff"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#orbA)"/>
+  <rect width="1200" height="630" fill="url(#orbB)"/>
+
+  <g opacity="0.16">
+    <path d="M0 95H1200M0 190H1200M0 285H1200M0 380H1200M0 475H1200M0 570H1200" stroke="#ffffff"/>
+    <path d="M120 0V630M240 0V630M360 0V630M480 0V630M600 0V630M720 0V630M840 0V630M960 0V630M1080 0V630" stroke="#ffffff"/>
+  </g>
+
+  <g transform="translate(72 72)">
+    <rect x="0" y="0" width="96" height="96" rx="24" fill="#0c1427" stroke="#ffffff" stroke-opacity="0.14"/>
+    <rect x="20" y="24" width="56" height="36" rx="10" fill="#091122" stroke="#eef5ff" stroke-width="4"/>
+    <path d="M48 28 60 40H53V54H43V40H36Z" fill="#eef5ff"/>
+    <rect x="20" y="66" width="56" height="12" rx="6" fill="#0a1222"/>
+    <rect x="34" y="68" width="24" height="8" rx="4" fill="url(#accent)"/>
+    <rect x="47" y="66" width="3" height="12" rx="1.5" fill="#eef5ff"/>
+  </g>
+
+  <g fill="#eef5ff" font-family="DejaVu Sans, Arial, sans-serif">
+    <text x="72" y="246" font-size="92" font-weight="700" letter-spacing="-2">ClipUp</text>
+    <text x="72" y="302" font-size="30" fill="#b1bfdc">Trim jump clips in the browser and upload</text>
+    <text x="72" y="340" font-size="30" fill="#b1bfdc">straight to your shared Drive folder.</text>
+
+    <rect x="72" y="390" width="180" height="42" rx="21" fill="#ffffff" fill-opacity="0.10"/>
+    <text x="108" y="418" font-size="22" font-weight="700" fill="#93b9ff">Fast trim</text>
+
+    <rect x="264" y="390" width="206" height="42" rx="21" fill="#ffffff" fill-opacity="0.10"/>
+    <text x="300" y="418" font-size="22" font-weight="700" fill="#93b9ff">Drive upload</text>
+
+    <rect x="72" y="450" width="256" height="42" rx="21" fill="#ffffff" fill-opacity="0.10"/>
+    <text x="108" y="478" font-size="22" font-weight="700" fill="#93b9ff">Daily clip folders</text>
+  </g>
+
+  <g>
+    <rect x="662" y="92" width="470" height="490" rx="36" fill="#040816" fill-opacity="0.42"/>
+    <rect x="650" y="70" width="470" height="490" rx="36" fill="url(#card)" stroke="#ffffff" stroke-opacity="0.10"/>
+    <rect x="686" y="106" width="398" height="220" rx="24" fill="#040915"/>
+    <circle cx="744" cy="158" r="10" fill="#eef5ff" opacity="0.88"/>
+    <circle cx="794" cy="196" r="7" fill="#7db0ff" opacity="0.84"/>
+    <circle cx="930" cy="152" r="9" fill="#eef5ff" opacity="0.72"/>
+    <path d="M884 148 946 210H908V274H860V210H822Z" fill="#eef5ff"/>
+
+    <text x="686" y="378" fill="#93a0c2" font-family="DejaVu Sans Mono, monospace" font-size="20">00:00.0</text>
+    <text x="998" y="378" fill="#93a0c2" font-family="DejaVu Sans Mono, monospace" font-size="20">00:28.4</text>
+    <text x="832" y="378" fill="#7ea1ff" font-family="DejaVu Sans Mono, monospace" font-size="20">Duration: 00:09.8</text>
+
+    <rect x="686" y="398" width="398" height="66" rx="18" fill="#0a1328" stroke="#7ea1ff" stroke-opacity="0.22"/>
+    <path d="M686 431H1084" stroke="#ffffff" stroke-opacity="0.10" stroke-width="2"/>
+    <rect x="798" y="398" width="124" height="66" rx="18" fill="#6ca2ff" fill-opacity="0.30" stroke="#7ea1ff" stroke-width="3"/>
+    <rect x="852" y="398" width="6" height="66" rx="3" fill="#eef5ff"/>
+    <rect x="798" y="408" width="8" height="46" rx="4" fill="#eef5ff"/>
+    <rect x="914" y="408" width="8" height="46" rx="4" fill="#eef5ff"/>
+
+    <rect x="686" y="490" width="248" height="48" rx="14" fill="#0a1328" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="712" y="521" fill="#9eb0d4" font-family="DejaVu Sans, Arial, sans-serif" font-size="20">jumper-name_freefall.mp4</text>
+
+    <rect x="952" y="490" width="132" height="48" rx="14" fill="#5c7cfa"/>
+    <text x="982" y="521" fill="#ffffff" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="700">Trim &amp; Upload</text>
+  </g>
+
+  <g>
+    <rect x="918" y="448" width="212" height="112" rx="24" fill="#040816" fill-opacity="0.38"/>
+    <rect x="908" y="430" width="212" height="112" rx="24" fill="#101b36" stroke="#ffffff" stroke-opacity="0.10"/>
+    <path d="M948 466h60l14 16h58v38a14 14 0 0 1-14 14h-118a14 14 0 0 1-14-14v-40a14 14 0 0 1 14-14z" fill="#f2c24b"/>
+    <text x="946" y="522" fill="#10213d" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="700">2026-04-09</text>
+  </g>
+</svg>

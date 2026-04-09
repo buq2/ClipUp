@@ -75,6 +75,29 @@ Local frontend link example:
 node -e 'const site="http://localhost:3000"; const worker="https://clipup-worker.your-account.workers.dev/api/upload"; const token="replace-me"; const config=Buffer.from(JSON.stringify({worker, token})).toString("base64"); console.log(`${site}/#${config}`)'
 ```
 
+QR code example:
+
+```bash
+scripts/create-site-qr.sh \
+  --site https://clipup-worker.your-account.workers.dev \
+  --token replace-me \
+  --output /tmp/clipup-qr.svg
+```
+
+For a local frontend that needs an explicit Worker URL:
+
+```bash
+scripts/create-site-qr.sh \
+  --site http://localhost:3000 \
+  --worker https://clipup-worker.your-account.workers.dev/api/upload \
+  --token replace-me \
+  --format png \
+  --output /tmp/clipup-qr.png
+```
+
+The script uses `qrencode`, prints the final share URL, and writes the QR image to the chosen output path.
+If you already have a full share URL with a `#...` fragment, you can pass it directly with `--site` and the script will use it as-is.
+
 ## Limitations
 
 - **Keyframe-aligned cuts**: Since we use `-c copy` (no re-encoding), trims happen at the nearest keyframe. Cuts may be off by up to ~0.5s. This is a worthwhile tradeoff for speed and no quality loss.
