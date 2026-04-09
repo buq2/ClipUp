@@ -2,8 +2,13 @@ name = "clipup-worker"
 main = "src/index.js"
 compatibility_date = "2024-12-01"
 
+[assets]
+directory = "../frontend"
+run_worker_first = ["/api/*"]
+
 [vars]
-# Set your frontend origin for CORS. Use "*" during development.
+# Only used when the local frontend dev server calls the Worker cross-origin.
+# Same-origin requests from the Worker-served frontend do not need CORS.
 ALLOWED_ORIGIN = "*"
 # Maximum upload size in bytes (100 MB)
 MAX_UPLOAD_BYTES = "5368709120"

@@ -28,15 +28,8 @@ cd worker
 npm install
 
 # Set secrets from your service account JSON key:
-npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_EMAIL
-# Paste the client_email value
-
-npx wrangler secret put GOOGLE_PRIVATE_KEY
-# Paste the private_key value (the whole PEM string including -----BEGIN/END-----)
-
-npx wrangler secret put GOOGLE_DRIVE_FOLDER_ID
-# Paste the folder ID from the Google Drive folder URL
-# (the long string after /folders/ in the URL)
+# The folder ID is the string after /folders/ in the Drive folder URL
+./setup-secrets.sh path/to/service-account-key.json YOUR_FOLDER_ID
 
 # Deploy
 npm run deploy

@@ -4,18 +4,26 @@
 //   GOOGLE_PRIVATE_KEY
 //   GOOGLE_DRIVE_FOLDER_ID
 
+const API_PATH = '/api/upload';
+const LEGACY_API_PATH = '/';
+
 // Token cache is per-isolate; redeployment resets it.
 let cachedToken = null;
 let tokenExpiry = 0;
 
 export default {
   async fetch(request, env) {
+    const { pathname } = new URL(request.url);
     const corsHeaders = {
       'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Max-Age': '86400',
     };
+
+    if (pathname !== API_PATH && pathname !== LEGACY_API_PATH) {
+      return new Response('Not found', { status: 404 });
+    }
 
     // CORS preflight
     if (request.method === 'OPTIONS') {

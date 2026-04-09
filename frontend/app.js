@@ -1,4 +1,6 @@
-// FFmpeg is loaded from self-hosted UMD bundle (see setup-ffmpeg.js)
+// FFmpeg is loaded from the self-hosted UMD bundle. In production the large
+// core/wasm payload is fetched from a CDN because Workers static assets cap
+// individual files at 25 MiB.
 
 async function fetchFile(file) {
   return new Uint8Array(await file.arrayBuffer());
@@ -8,6 +10,7 @@ async function fetchFile(file) {
 let ffmpeg = null;
 let ffmpegLoaded = false;
 let sourceFile = null;
+let remoteFfmpegAssets = null;
 
 // --- DOM ---
 const dropZone = document.getElementById('dropZone');
@@ -38,43 +41,74 @@ const shareableLinkInfo = document.getElementById('shareableLinkInfo');
 
 // --- Config ---
 // URL hash can contain base64-encoded JSON config: #eyJ3b3JrZXIiOiJodHRwczovLy4uLiJ9
-// Config format: { "worker": "https://..." }
+// Config format: { "worker": "https://..." } where bare origins are normalized
+// to https://.../api/upload.
 const WORKER_URL_KEY = 'clipup_worker_url';
+const DEFAULT_UPLOAD_PATH = '/api/upload';
+const REMOTE_FFMPEG_BASE_URL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
 const hashConfig = window.location.hash.slice(1);
+
+const savedWorkerUrl = normalizeWorkerUrl(localStorage.getItem(WORKER_URL_KEY) || '');
+if (savedWorkerUrl) {
+  localStorage.setItem(WORKER_URL_KEY, savedWorkerUrl);
+} else {
+  localStorage.removeItem(WORKER_URL_KEY);
+}
+workerUrlInput.value = savedWorkerUrl;
+
 if (hashConfig) {
   try {
     const config = JSON.parse(atob(hashConfig));
     if (config.worker) {
-      const url = config.worker.startsWith('http') ? config.worker : 'https://' + config.worker;
-      localStorage.setItem(WORKER_URL_KEY, url);
-      workerUrlInput.value = url;
+      const url = normalizeWorkerUrl(config.worker);
+      if (url) {
+        localStorage.setItem(WORKER_URL_KEY, url);
+        workerUrlInput.value = url;
+      }
     }
   } catch (e) {
     console.warn('Invalid config in URL hash:', e);
   }
-} else {
-  workerUrlInput.value = localStorage.getItem(WORKER_URL_KEY) || '';
 }
 
 saveConfigBtn.addEventListener('click', () => {
-  let url = workerUrlInput.value.trim();
-  if (url && !url.startsWith('http://') && !url.startsWith('https://')) {
-    url = 'https://' + url;
-    workerUrlInput.value = url;
+  const rawUrl = workerUrlInput.value;
+  const url = normalizeWorkerUrl(rawUrl);
+  if (rawUrl.trim() && !url) {
+    alert('Enter a valid upload endpoint.');
+    return;
   }
-  localStorage.setItem(WORKER_URL_KEY, url);
-  saveConfigBtn.textContent = 'Saved!';
+
+  workerUrlInput.value = url;
+
+  if (url) {
+    localStorage.setItem(WORKER_URL_KEY, url);
+    saveConfigBtn.textContent = 'Saved!';
+  } else {
+    localStorage.removeItem(WORKER_URL_KEY);
+    saveConfigBtn.textContent = 'Auto';
+  }
+
   setTimeout(() => saveConfigBtn.textContent = 'Save', 1500);
 });
 
 copyLinkBtn.addEventListener('click', () => {
-  const url = workerUrlInput.value.trim();
-  if (!url) {
-    alert('Set a worker URL first.');
+  const rawUrl = workerUrlInput.value;
+  const url = normalizeWorkerUrl(rawUrl);
+  if (rawUrl.trim() && !url) {
+    alert('Enter a valid upload endpoint.');
     return;
   }
-  const config = btoa(JSON.stringify({ worker: url }));
-  const link = `${window.location.origin}${window.location.pathname}#${config}`;
+
+  if (!url && isLocalOrigin()) {
+    alert('Set a Worker URL first when using the local frontend dev server.');
+    return;
+  }
+
+  const link = url
+    ? `${window.location.origin}${window.location.pathname}#${btoa(JSON.stringify({ worker: url }))}`
+    : `${window.location.origin}${window.location.pathname}`;
+
   navigator.clipboard.writeText(link).then(() => {
     copyLinkBtn.textContent = 'Copied!';
     setTimeout(() => copyLinkBtn.textContent = 'Copy shareable link', 1500);
@@ -93,6 +127,73 @@ function formatTime(seconds) {
 function getExtension(filename) {
   const dot = filename.lastIndexOf('.');
   return dot >= 0 ? filename.substring(dot) : '.mp4';
+}
+
+function isLocalOrigin() {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+}
+
+function normalizeWorkerUrl(value) {
+  const trimmed = value.trim();
+
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/')) {
+    return trimmed === '/' ? DEFAULT_UPLOAD_PATH : trimmed;
+  }
+
+  let url;
+  try {
+    url = new URL(
+      trimmed.startsWith('http://') || trimmed.startsWith('https://')
+        ? trimmed
+        : `https://${trimmed}`
+    );
+  } catch {
+    return '';
+  }
+
+  if (url.pathname === '/' || !url.pathname) {
+    url.pathname = DEFAULT_UPLOAD_PATH;
+  }
+
+  return url.toString();
+}
+
+function getUploadUrl() {
+  const configuredUrl = localStorage.getItem(WORKER_URL_KEY) || '';
+  if (configuredUrl) {
+    return configuredUrl;
+  }
+
+  return isLocalOrigin() ? '' : DEFAULT_UPLOAD_PATH;
+}
+
+async function toBlobUrl(url, mimeType) {
+  const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+  if (!response.ok) {
+    throw new Error(`Failed to load ffmpeg asset: ${url}`);
+  }
+
+  const data = await response.arrayBuffer();
+  return URL.createObjectURL(new Blob([data], { type: mimeType }));
+}
+
+async function getFfmpegAssets() {
+  if (isLocalOrigin()) {
+    return {
+      coreURL: '/lib/ffmpeg-core.js',
+      wasmURL: '/lib/ffmpeg-core.wasm',
+    };
+  }
+
+  if (!remoteFfmpegAssets) {
+    remoteFfmpegAssets = {
+      coreURL: await toBlobUrl(`${REMOTE_FFMPEG_BASE_URL}/ffmpeg-core.js`, 'text/javascript'),
+      wasmURL: await toBlobUrl(`${REMOTE_FFMPEG_BASE_URL}/ffmpeg-core.wasm`, 'application/wasm'),
+    };
+  }
+
+  return remoteFfmpegAssets;
 }
 
 function updateRangeHighlight() {
@@ -240,18 +341,15 @@ async function loadFFmpeg() {
     showStatus('Trimming...', Math.round(progress * 100));
   });
 
-  await ffmpeg.load({
-    coreURL: '/lib/ffmpeg-core.js',
-    wasmURL: '/lib/ffmpeg-core.wasm',
-  });
+  await ffmpeg.load(await getFfmpegAssets());
   ffmpegLoaded = true;
 }
 
 // --- Trim & Upload ---
 trimUploadBtn.addEventListener('click', async () => {
-  const workerUrl = localStorage.getItem(WORKER_URL_KEY);
+  const workerUrl = getUploadUrl();
   if (!workerUrl) {
-    alert('Please set the worker URL in the Configuration section first.');
+    alert('Please set the upload endpoint in the Configuration section first.');
     return;
   }
 

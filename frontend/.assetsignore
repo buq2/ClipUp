@@ -1,0 +1,7 @@
+**/node_modules
+package.json
+package-lock.json
+dev-server.js
+setup-ffmpeg.js
+lib/ffmpeg-core.js
+lib/ffmpeg-core.wasm
