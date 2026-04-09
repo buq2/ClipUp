@@ -1,0 +1,13 @@
+{
+  "name": "clipup-frontend",
+  "private": true,
+  "scripts": {
+    "dev": "node dev-server.js",
+    "postinstall": "node setup-ffmpeg.js"
+  },
+  "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/util": "^0.12.2"
+  }
+}

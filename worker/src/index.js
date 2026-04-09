@@ -4,6 +4,7 @@
 //   GOOGLE_PRIVATE_KEY
 //   GOOGLE_DRIVE_FOLDER_ID
 
+// Token cache is per-isolate; redeployment resets it.
 let cachedToken = null;
 let tokenExpiry = 0;
 
@@ -43,11 +44,13 @@ export default {
       const fileName = file.name || `clip-${Date.now()}.mp4`;
       const mimeType = file.type || 'video/mp4';
 
-      const driveResponse = await uploadToDrive(accessToken, arrayBuffer, fileName, mimeType, env.GOOGLE_DRIVE_FOLDER_ID);
+      const folderId = (env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
+      console.log('Uploading to folder:', folderId, 'length:', folderId.length);
+      const driveResponse = await uploadToDrive(accessToken, arrayBuffer, fileName, mimeType, folderId);
 
       if (!driveResponse.id) {
         console.error('Drive API error:', JSON.stringify(driveResponse));
-        return jsonResponse({ error: 'Failed to upload to Google Drive' }, 502, corsHeaders);
+        return jsonResponse({ error: 'Failed to upload to Google Drive', details: driveResponse }, 502, corsHeaders);
       }
 
       return jsonResponse({
@@ -57,8 +60,8 @@ export default {
       }, 200, corsHeaders);
 
     } catch (err) {
-      console.error('Worker error:', err);
-      return jsonResponse({ error: 'Internal server error' }, 500, corsHeaders);
+      console.error('Worker error:', err.stack || err.message || err);
+      return jsonResponse({ error: err.message || 'Internal server error' }, 500, corsHeaders);
     }
   },
 };
@@ -94,7 +97,7 @@ async function getAccessToken(env) {
   const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const claimSet = base64url(JSON.stringify({
     iss: env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
-    scope: 'https://www.googleapis.com/auth/drive.file',
+    scope: 'https://www.googleapis.com/auth/drive',
     aud: 'https://oauth2.googleapis.com/token',
     iat: now,
     exp: now + 3600,
@@ -166,7 +169,7 @@ async function uploadToDrive(accessToken, arrayBuffer, fileName, mimeType, folde
   body.set(new Uint8Array(arrayBuffer), prefix.length);
   body.set(suffix, prefix.length + arrayBuffer.byteLength);
 
-  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true', {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${accessToken}`,

@@ -1,5 +1,8 @@
-import { FFmpeg } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/+esm';
-import { toBlobURL, fetchFile } from 'https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.2/+esm';
+// FFmpeg is loaded from self-hosted UMD bundle (see setup-ffmpeg.js)
+
+async function fetchFile(file) {
+  return new Uint8Array(await file.arrayBuffer());
+}
 
 // --- State ---
 let ffmpeg = null;
@@ -36,7 +39,12 @@ const WORKER_URL_KEY = 'clipup_worker_url';
 workerUrlInput.value = localStorage.getItem(WORKER_URL_KEY) || '';
 
 saveConfigBtn.addEventListener('click', () => {
-  localStorage.setItem(WORKER_URL_KEY, workerUrlInput.value.trim());
+  let url = workerUrlInput.value.trim();
+  if (url && !url.startsWith('http://') && !url.startsWith('https://')) {
+    url = 'https://' + url;
+    workerUrlInput.value = url;
+  }
+  localStorage.setItem(WORKER_URL_KEY, url);
   saveConfigBtn.textContent = 'Saved!';
   setTimeout(() => saveConfigBtn.textContent = 'Save', 1500);
 });
@@ -192,15 +200,15 @@ async function loadFFmpeg() {
   if (ffmpegLoaded) return;
   showStatus('Loading video trimmer...', 0);
 
+  const { FFmpeg } = FFmpegWASM;
   ffmpeg = new FFmpeg();
   ffmpeg.on('progress', ({ progress }) => {
     showStatus('Trimming...', Math.round(progress * 100));
   });
 
-  const baseURL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
   await ffmpeg.load({
-    coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
-    wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
+    coreURL: '/lib/ffmpeg-core.js',
+    wasmURL: '/lib/ffmpeg-core.wasm',
   });
   ffmpegLoaded = true;
 }
@@ -258,7 +266,10 @@ trimUploadBtn.addEventListener('click', async () => {
 
     // Upload
     showStatus('Uploading...', 0);
-    const clipName = clipNameInput.value.trim() || sourceFile.name;
+    const ext = getExtension(sourceFile.name);
+    const baseName = sourceFile.name.replace(/\.[^.]+$/, '');
+    const label = clipNameInput.value.trim();
+    const clipName = label ? `${label}_${baseName}${ext}` : sourceFile.name;
 
     await uploadToWorker(workerUrl, blob, clipName);
 
