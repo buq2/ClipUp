@@ -1025,7 +1025,15 @@ async function uploadSelectedImages(workerUrl) {
 
 function uploadToWorker(workerUrl, blob, filename, uploadToken, onProgress) {
   return requestUploadSession(workerUrl, blob, filename, uploadToken)
-    .then((uploadUrl) => uploadChunkedViaWorker(workerUrl, uploadUrl, blob, filename, onProgress));
+    .then((uploadUrl) => uploadToDriveSession(uploadUrl, blob, filename, onProgress)
+      .catch((err) => {
+        // Direct upload to Google Drive succeeds but the browser cannot read the
+        // response due to CORS.  Ask the worker to check the upload status.
+        if (err.message === 'Network error during direct upload') {
+          return checkUploadStatus(workerUrl, uploadUrl, filename);
+        }
+        throw err;
+      }));
 }
 
 async function requestUploadSession(workerUrl, blob, filename, uploadToken) {
@@ -1060,94 +1068,29 @@ async function requestUploadSession(workerUrl, blob, filename, uploadToken) {
   return payload.uploadUrl;
 }
 
-const CHUNK_SIZE = 50 * 1024 * 1024; // 50 MB per chunk
-
-async function uploadChunkedViaWorker(workerUrl, uploadUrl, blob, filename, onProgress) {
-  const chunkUrl = workerUrl.replace(/\/?$/, '').replace(/\/api\/upload$/, '') + '/api/upload/chunk';
-  const totalSize = blob.size;
-
-  // Small files: single request
-  if (totalSize <= CHUNK_SIZE) {
-    return uploadSingleChunkViaWorker(chunkUrl, uploadUrl, blob, filename, onProgress);
-  }
-
-  // Large files: chunked upload
-  let offset = 0;
-  while (offset < totalSize) {
-    const end = Math.min(offset + CHUNK_SIZE, totalSize);
-    const chunk = blob.slice(offset, end);
-    const isLast = end === totalSize;
-    const contentRange = `bytes ${offset}-${end - 1}/${totalSize}`;
-
-    const res = await fetch(chunkUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': blob.type || 'application/octet-stream',
-        'x-upload-url': uploadUrl,
-        'x-content-range': contentRange,
-      },
-      body: chunk,
-    });
-
-    const payload = parseJsonText(await res.text());
-
-    if (isLast) {
-      if (!res.ok) {
-        throw new Error(extractErrorMessage(payload) || `Upload failed (${res.status})`);
-      }
-      const fileId = payload?.id || '';
-      if (onProgress) onProgress(100);
-      return {
-        fileId,
-        link: payload?.webViewLink || buildDriveLink(fileId),
-        name: payload?.name || filename,
-      };
-    }
-
-    // Intermediate chunk — expect 200 with status: incomplete
-    if (!res.ok) {
-      throw new Error(extractErrorMessage(payload) || `Chunk upload failed (${res.status})`);
-    }
-
-    offset = end;
-    if (onProgress) {
-      onProgress(Math.round((offset / totalSize) * 100));
-    }
-  }
-}
-
-async function uploadSingleChunkViaWorker(chunkUrl, uploadUrl, blob, filename, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-
-    xhr.upload.addEventListener('progress', (e) => {
-      if (e.lengthComputable && onProgress) {
-        onProgress(Math.round((e.loaded / e.total) * 100));
-      }
-    });
-
-    xhr.addEventListener('load', () => {
-      const payload = parseJsonText(xhr.responseText);
-      if (xhr.status >= 200 && xhr.status < 300) {
-        const fileId = payload?.id || '';
-        resolve({
-          fileId,
-          link: payload?.webViewLink || buildDriveLink(fileId),
-          name: payload?.name || filename,
-        });
-        return;
-      }
-      reject(new Error(extractErrorMessage(payload) || xhr.responseText || `Upload failed (${xhr.status})`));
-    });
-
-    xhr.addEventListener('error', () => reject(new Error('Network error during upload')));
-    xhr.addEventListener('abort', () => reject(new Error('Upload aborted')));
-
-    xhr.open('PUT', chunkUrl);
-    xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
-    xhr.setRequestHeader('x-upload-url', uploadUrl);
-    xhr.send(blob);
+async function checkUploadStatus(workerUrl, uploadUrl, filename) {
+  const statusUrl = workerUrl.replace(/\/?$/, '').replace(/\/api\/upload$/, '') + '/api/upload/status';
+  const res = await fetch(statusUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uploadUrl }),
   });
+
+  const payload = parseJsonText(await res.text());
+
+  if (res.ok && payload?.fileId) {
+    return {
+      fileId: payload.fileId,
+      link: payload.link || buildDriveLink(payload.fileId),
+      name: payload.name || filename,
+    };
+  }
+
+  if (res.ok && payload?.status === 'incomplete') {
+    throw new Error('Upload did not complete. Please try again.');
+  }
+
+  throw new Error(extractErrorMessage(payload) || 'Could not verify upload status');
 }
 
 function uploadToDriveSession(uploadUrl, blob, filename, onProgress) {

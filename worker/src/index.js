@@ -7,7 +7,7 @@
 //   UPLOAD_TOKEN (optional shared secret for uploads)
 
 const API_PATH = '/api/upload';
-const API_CHUNK_PATH = '/api/upload/chunk';
+const API_STATUS_PATH = '/api/upload/status';
 const LEGACY_API_PATH = '/';
 const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
@@ -23,12 +23,12 @@ export default {
     const { pathname } = new URL(request.url);
     const corsHeaders = {
       'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
-      'Access-Control-Allow-Methods': 'POST, PUT, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, x-upload-url, x-content-range',
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Max-Age': '86400',
     };
 
-    if (pathname !== API_PATH && pathname !== API_CHUNK_PATH && pathname !== LEGACY_API_PATH) {
+    if (pathname !== API_PATH && pathname !== API_STATUS_PATH && pathname !== LEGACY_API_PATH) {
       return new Response('Not found', { status: 404 });
     }
 
@@ -37,11 +37,11 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    if (pathname === API_CHUNK_PATH) {
-      if (request.method !== 'PUT') {
+    if (pathname === API_STATUS_PATH) {
+      if (request.method !== 'POST') {
         return new Response('Method not allowed', { status: 405, headers: corsHeaders });
       }
-      return handleChunkUpload(request, env, corsHeaders);
+      return handleUploadStatus(request, env, corsHeaders);
     }
 
     if (request.method !== 'POST') {
@@ -137,51 +137,50 @@ export default {
   },
 };
 
-async function handleChunkUpload(request, env, corsHeaders) {
+async function handleUploadStatus(request, env, corsHeaders) {
   try {
-    const uploadUrl = request.headers.get('x-upload-url');
-    const contentRange = request.headers.get('x-content-range');
-    const contentType = request.headers.get('content-type') || 'application/octet-stream';
-
-    if (!uploadUrl) {
-      return jsonResponse({ error: 'Missing x-upload-url header' }, 400, corsHeaders);
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders);
     }
 
-    // Validate the upload URL points to Google APIs
-    if (!uploadUrl.startsWith('https://www.googleapis.com/')) {
-      return jsonResponse({ error: 'Invalid upload URL' }, 400, corsHeaders);
+    const uploadUrl = payload?.uploadUrl;
+    if (!uploadUrl || !uploadUrl.startsWith('https://www.googleapis.com/')) {
+      return jsonResponse({ error: 'Invalid or missing uploadUrl' }, 400, corsHeaders);
     }
 
-    const driveHeaders = {
-      'Content-Type': contentType,
-    };
-    if (contentRange) {
-      driveHeaders['Content-Range'] = contentRange;
-    }
-
+    // Query the resumable upload status with a zero-length Content-Range
     const driveRes = await fetch(uploadUrl, {
       method: 'PUT',
-      headers: driveHeaders,
-      body: request.body,
+      headers: {
+        'Content-Range': 'bytes */*',
+      },
     });
 
-    // 308 Resume Incomplete means chunk was accepted, more to come
+    // 308 = upload still incomplete
     if (driveRes.status === 308) {
       const range = driveRes.headers.get('range') || '';
       return jsonResponse({ status: 'incomplete', range }, 200, corsHeaders);
     }
 
-    const responseBody = await driveRes.text();
-    return new Response(responseBody, {
-      status: driveRes.status,
-      headers: {
-        'Content-Type': driveRes.headers.get('content-type') || 'application/json',
-        ...corsHeaders,
-      },
-    });
+    // 200/201 = upload completed, response contains the file metadata
+    if (driveRes.ok) {
+      const data = await driveRes.json();
+      return jsonResponse({
+        status: 'complete',
+        fileId: data.id || '',
+        link: data.webViewLink || (data.id ? `https://drive.google.com/file/d/${data.id}/view` : ''),
+        name: data.name || '',
+      }, 200, corsHeaders);
+    }
+
+    const errorBody = await safeReadResponseBody(driveRes);
+    return jsonResponse({ error: `Drive status check failed: ${errorBody}` }, 502, corsHeaders);
   } catch (err) {
-    console.error('Chunk upload error:', err.stack || err.message || err);
-    return jsonResponse({ error: err.message || 'Chunk upload failed' }, 500, corsHeaders);
+    console.error('Upload status error:', err.stack || err.message || err);
+    return jsonResponse({ error: err.message || 'Status check failed' }, 500, corsHeaders);
   }
 }
 
