@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClipUp - Trim & Upload Jump Clips</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <h1>ClipUp</h1>
+    <p class="subtitle">Trim your jump clip and upload it to the dropzone shared folder</p>
+
+    <div id="dropZone" class="drop-zone">
+      <span class="drop-zone__icon">&#127909;</span>
+      <p>Drag & drop your video here<br>or click to browse</p>
+      <input type="file" id="fileInput" accept="video/*" hidden>
+    </div>
+
+    <div id="editor" class="editor hidden">
+      <video id="videoPlayer" controls></video>
+
+      <div class="trim-controls">
+        <div class="time-labels">
+          <span id="startLabel">00:00.0</span>
+          <span id="durationLabel"></span>
+          <span id="endLabel">00:00.0</span>
+        </div>
+        <div class="range-container">
+          <div id="rangeHighlight" class="range-highlight"></div>
+          <input type="range" id="rangeStart" min="0" max="100" step="0.1" value="0">
+          <input type="range" id="rangeEnd" min="0" max="100" step="0.1" value="100">
+        </div>
+        <div class="trim-buttons">
+          <button id="setStart" class="btn btn-sm">Set start to current time</button>
+          <button id="setEnd" class="btn btn-sm">Set end to current time</button>
+          <button id="previewTrim" class="btn btn-sm">Preview trimmed section</button>
+        </div>
+      </div>
+
+      <div class="upload-section">
+        <input type="text" id="clipName" placeholder="Clip name (optional)" class="input-name">
+        <button id="trimUpload" class="btn btn-primary">Trim & Upload</button>
+      </div>
+
+      <div id="status" class="status hidden">
+        <p id="statusText"></p>
+        <div class="progress-bar">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div id="result" class="result hidden">
+        <p>Upload complete!</p>
+        <a id="resultLink" href="#" target="_blank">View on Google Drive</a>
+        <button id="uploadAnother" class="btn btn-sm">Upload another clip</button>
+      </div>
+    </div>
+
+    <details class="config-section">
+      <summary>Configuration</summary>
+      <p>Set the worker URL for uploads:</p>
+      <input type="text" id="workerUrl" placeholder="https://clipup-worker.your-account.workers.dev" class="input-name">
+      <button id="saveConfig" class="btn btn-sm">Save</button>
+    </details>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

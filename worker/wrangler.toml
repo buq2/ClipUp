@@ -1,0 +1,9 @@
+name = "clipup-worker"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+[vars]
+# Set your frontend origin for CORS. Use "*" during development.
+ALLOWED_ORIGIN = "*"
+# Maximum upload size in bytes (100 MB)
+MAX_UPLOAD_BYTES = "104857600"
