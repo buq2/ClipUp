@@ -248,6 +248,46 @@ function getUploadToken() {
   return (localStorage.getItem(UPLOAD_TOKEN_KEY) || '').trim();
 }
 
+function parseJsonText(text) {
+  if (!text) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function extractErrorMessage(payload) {
+  if (!payload) {
+    return '';
+  }
+
+  if (typeof payload === 'string') {
+    return payload;
+  }
+
+  if (typeof payload.error === 'string') {
+    return payload.error;
+  }
+
+  if (payload.error && typeof payload.error.message === 'string') {
+    return payload.error.message;
+  }
+
+  if (typeof payload.message === 'string') {
+    return payload.message;
+  }
+
+  return '';
+}
+
+function buildDriveLink(fileId) {
+  return fileId ? `https://drive.google.com/file/d/${fileId}/view` : '';
+}
+
 async function toBlobUrl(url, mimeType) {
   const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
   if (!response.ok) {
@@ -931,7 +971,7 @@ async function trimAndUploadVideo(workerUrl) {
     const label = clipNameInput.value.trim();
     const clipName = buildUploadFilename(`${baseName}${trimJob.outputExt}`, label);
 
-    showStatus('Uploading...', 0);
+    showStatus('Preparing upload...', 0);
     const response = await uploadToWorker(
       workerUrl,
       blob,
@@ -958,7 +998,7 @@ async function uploadSelectedImages(workerUrl) {
   for (const [index, file] of imageFiles.entries()) {
     const filename = buildUploadFilename(file.name, label);
     const startProgress = Math.round((index / imageFiles.length) * 100);
-    showStatus(`Uploading image ${index + 1} of ${imageFiles.length}...`, startProgress);
+    showStatus(`Preparing image ${index + 1} of ${imageFiles.length}...`, startProgress);
 
     const response = await uploadToWorker(
       workerUrl,
@@ -984,41 +1024,164 @@ async function uploadSelectedImages(workerUrl) {
 }
 
 function uploadToWorker(workerUrl, blob, filename, uploadToken, onProgress) {
-  return new Promise((resolve, reject) => {
-    const formData = new FormData();
-    formData.append('video', blob, filename);
-    if (uploadToken) {
-      formData.append('token', uploadToken);
+  return requestUploadSession(workerUrl, blob, filename, uploadToken)
+    .then((uploadUrl) => uploadChunkedViaWorker(workerUrl, uploadUrl, blob, filename, onProgress));
+}
+
+async function requestUploadSession(workerUrl, blob, filename, uploadToken) {
+  const response = await fetch(workerUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      filename,
+      mimeType: blob.type || 'application/octet-stream',
+      size: blob.size,
+      token: uploadToken || '',
+    }),
+  });
+
+  const responseText = await response.text();
+  const payload = parseJsonText(responseText);
+
+  if (!response.ok) {
+    let message = extractErrorMessage(payload) || responseText || `Upload setup failed (${response.status})`;
+    if (!payload && /<html/i.test(responseText || '')) {
+      message = `Upload setup failed (${response.status}). The Worker may need to be redeployed with the new direct-to-Drive upload flow.`;
+    }
+    throw new Error(message);
+  }
+
+  if (!payload?.uploadUrl) {
+    throw new Error('Upload session URL missing from server response. Deploy the updated Worker before using this frontend.');
+  }
+
+  return payload.uploadUrl;
+}
+
+const CHUNK_SIZE = 50 * 1024 * 1024; // 50 MB per chunk
+
+async function uploadChunkedViaWorker(workerUrl, uploadUrl, blob, filename, onProgress) {
+  const chunkUrl = workerUrl.replace(/\/?$/, '').replace(/\/api\/upload$/, '') + '/api/upload/chunk';
+  const totalSize = blob.size;
+
+  // Small files: single request
+  if (totalSize <= CHUNK_SIZE) {
+    return uploadSingleChunkViaWorker(chunkUrl, uploadUrl, blob, filename, onProgress);
+  }
+
+  // Large files: chunked upload
+  let offset = 0;
+  while (offset < totalSize) {
+    const end = Math.min(offset + CHUNK_SIZE, totalSize);
+    const chunk = blob.slice(offset, end);
+    const isLast = end === totalSize;
+    const contentRange = `bytes ${offset}-${end - 1}/${totalSize}`;
+
+    const res = await fetch(chunkUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': blob.type || 'application/octet-stream',
+        'x-upload-url': uploadUrl,
+        'x-content-range': contentRange,
+      },
+      body: chunk,
+    });
+
+    const payload = parseJsonText(await res.text());
+
+    if (isLast) {
+      if (!res.ok) {
+        throw new Error(extractErrorMessage(payload) || `Upload failed (${res.status})`);
+      }
+      const fileId = payload?.id || '';
+      if (onProgress) onProgress(100);
+      return {
+        fileId,
+        link: payload?.webViewLink || buildDriveLink(fileId),
+        name: payload?.name || filename,
+      };
     }
 
+    // Intermediate chunk — expect 200 with status: incomplete
+    if (!res.ok) {
+      throw new Error(extractErrorMessage(payload) || `Chunk upload failed (${res.status})`);
+    }
+
+    offset = end;
+    if (onProgress) {
+      onProgress(Math.round((offset / totalSize) * 100));
+    }
+  }
+}
+
+async function uploadSingleChunkViaWorker(chunkUrl, uploadUrl, blob, filename, onProgress) {
+  return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
 
     xhr.upload.addEventListener('progress', (e) => {
-      if (e.lengthComputable) {
-        const pct = Math.round((e.loaded / e.total) * 100);
-        if (onProgress) {
-          onProgress(pct);
-        }
+      if (e.lengthComputable && onProgress) {
+        onProgress(Math.round((e.loaded / e.total) * 100));
       }
     });
 
     xhr.addEventListener('load', () => {
+      const payload = parseJsonText(xhr.responseText);
       if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          const resp = JSON.parse(xhr.responseText);
-          resolve(resp);
-        } catch {
-          reject(new Error('Invalid response from server'));
-        }
-      } else {
-        reject(new Error(`Upload failed (${xhr.status}): ${xhr.responseText}`));
+        const fileId = payload?.id || '';
+        resolve({
+          fileId,
+          link: payload?.webViewLink || buildDriveLink(fileId),
+          name: payload?.name || filename,
+        });
+        return;
       }
+      reject(new Error(extractErrorMessage(payload) || xhr.responseText || `Upload failed (${xhr.status})`));
     });
 
     xhr.addEventListener('error', () => reject(new Error('Network error during upload')));
     xhr.addEventListener('abort', () => reject(new Error('Upload aborted')));
 
-    xhr.open('POST', workerUrl);
-    xhr.send(formData);
+    xhr.open('PUT', chunkUrl);
+    xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+    xhr.setRequestHeader('x-upload-url', uploadUrl);
+    xhr.send(blob);
+  });
+}
+
+function uploadToDriveSession(uploadUrl, blob, filename, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable && onProgress) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        onProgress(pct);
+      }
+    });
+
+    xhr.addEventListener('load', () => {
+      const payload = parseJsonText(xhr.responseText);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const fileId = payload?.id || '';
+        resolve({
+          fileId,
+          link: payload?.webViewLink || buildDriveLink(fileId),
+          name: payload?.name || filename,
+        });
+        return;
+      }
+
+      const message = extractErrorMessage(payload) || xhr.responseText || `Upload failed (${xhr.status})`;
+      reject(new Error(message));
+    });
+
+    xhr.addEventListener('error', () => reject(new Error('Network error during direct upload')));
+    xhr.addEventListener('abort', () => reject(new Error('Upload aborted')));
+
+    xhr.open('PUT', uploadUrl);
+    xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+    xhr.send(blob);
   });
 }

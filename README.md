@@ -1,13 +1,13 @@
 # ClipUp
 
-Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the browser and uploaded to a shared Google Drive folder via a Cloudflare Worker.
+Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the browser, a Cloudflare Worker creates a Google Drive upload session, and the browser uploads the file directly to Drive.
 
 ## How it works
 
 1. Jumper drops one video or multiple image files onto the page
 2. Videos can be trimmed in the browser using the timeline controls
 3. ffmpeg.wasm trims videos with `-c copy` (lossless, fast — cuts at nearest keyframes)
-4. Selected files are uploaded to a Cloudflare Worker, which stores them in a daily `YYYY-MM-DD` folder in Google Drive
+4. Selected files ask the Cloudflare Worker for a Google Drive upload session, then upload directly to a daily `YYYY-MM-DD` folder in Drive
 
 ## Setup
 
@@ -37,7 +37,7 @@ npm run deploy
 
 After deploying, note the Worker URL (e.g., `https://clipup-worker.your-account.workers.dev`).
 
-If you set `UPLOAD_TOKEN`, the Worker will reject uploads unless that shared secret is present in the request.
+If you set `UPLOAD_TOKEN`, the Worker will reject upload-session requests unless that shared secret is present in the request.
 
 Uploads are placed into a daily subfolder under `GOOGLE_DRIVE_FOLDER_ID`. The Worker creates the folder automatically on first upload of the day. By default the date is calculated in the `Europe/Helsinki` timezone; change `UPLOAD_DATE_TIMEZONE` in `worker/wrangler.toml` if needed.
 
@@ -102,4 +102,4 @@ If you already have a full share URL with a `#...` fragment, you can pass it dir
 
 - **Keyframe-aligned cuts**: Since we use `-c copy` (no re-encoding), trims happen at the nearest keyframe. Cuts may be off by up to ~0.5s. This is a worthwhile tradeoff for speed and no quality loss.
 - **Browser memory**: The full source video is loaded into WASM memory for trimming. Very large files (>500 MB) may cause issues on devices with limited RAM.
-- **Upload size**: Cloudflare Workers free plan allows 100 MB request bodies. Trimmed clips should typically be well under this.
+- **Upload size**: The file body no longer passes through Cloudflare. The Worker only creates the Google Drive resumable upload session, so your practical limit is `MAX_UPLOAD_BYTES` plus Google Drive's own limits rather than the Worker request-body cap.

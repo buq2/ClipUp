@@ -1,4 +1,5 @@
-// ClipUp Worker — receives trimmed video and uploads to Google Drive
+// ClipUp Worker — creates Google Drive upload sessions and keeps a legacy
+// multipart upload path for older clients.
 // Secrets (set via `wrangler secret put`):
 //   GOOGLE_SERVICE_ACCOUNT_EMAIL
 //   GOOGLE_PRIVATE_KEY
@@ -6,8 +7,10 @@
 //   UPLOAD_TOKEN (optional shared secret for uploads)
 
 const API_PATH = '/api/upload';
+const API_CHUNK_PATH = '/api/upload/chunk';
 const LEGACY_API_PATH = '/';
 const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
 
 // Token cache is per-isolate; redeployment resets it.
 let cachedToken = null;
@@ -20,12 +23,12 @@ export default {
     const { pathname } = new URL(request.url);
     const corsHeaders = {
       'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN || '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'POST, PUT, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, x-upload-url, x-content-range',
       'Access-Control-Max-Age': '86400',
     };
 
-    if (pathname !== API_PATH && pathname !== LEGACY_API_PATH) {
+    if (pathname !== API_PATH && pathname !== API_CHUNK_PATH && pathname !== LEGACY_API_PATH) {
       return new Response('Not found', { status: 404 });
     }
 
@@ -34,20 +37,67 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
+    if (pathname === API_CHUNK_PATH) {
+      if (request.method !== 'PUT') {
+        return new Response('Method not allowed', { status: 405, headers: corsHeaders });
+      }
+      return handleChunkUpload(request, env, corsHeaders);
+    }
+
     if (request.method !== 'POST') {
       return new Response('Method not allowed', { status: 405, headers: corsHeaders });
     }
 
     try {
-      const formData = await request.formData();
+      const contentType = request.headers.get('content-type') || '';
       const requiredUploadToken = (env.UPLOAD_TOKEN || '').trim();
+      const maxBytes = getMaxUploadBytes(env);
+
+      if (contentType.includes('application/json')) {
+        let payload = null;
+        try {
+          payload = await request.json();
+        } catch {
+          return jsonResponse({ error: 'Invalid JSON body' }, 400, corsHeaders);
+        }
+
+        if (!isAuthorizedUpload(requiredUploadToken, payload?.token)) {
+          return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
+        }
+
+        const fileName = sanitizeUploadFileName(payload?.filename);
+        const mimeType = sanitizeMimeType(payload?.mimeType);
+        const fileSize = parseUploadSize(payload?.size);
+
+        if (!fileName) {
+          return jsonResponse({ error: 'A filename is required' }, 400, corsHeaders);
+        }
+
+        if (fileSize === null) {
+          return jsonResponse({ error: 'A valid upload size is required' }, 400, corsHeaders);
+        }
+
+        if (fileSize > maxBytes) {
+          return jsonResponse({ error: `File too large. Max ${Math.round(maxBytes / 1048576)} MB` }, 413, corsHeaders);
+        }
+
+        const accessToken = await getAccessToken(env);
+        const rootFolderId = (env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
+        const folderId = await resolveUploadFolderId(accessToken, env, rootFolderId);
+        const uploadUrl = await createDriveUploadSession(accessToken, fileName, mimeType, folderId, fileSize);
+
+        return jsonResponse({
+          success: true,
+          uploadUrl,
+          maxBytes,
+        }, 200, corsHeaders);
+      }
+
+      const formData = await request.formData();
       const providedUploadToken = formData.get('token');
       const file = formData.get('video');
 
-      if (
-        requiredUploadToken &&
-        (typeof providedUploadToken !== 'string' || providedUploadToken.trim() !== requiredUploadToken)
-      ) {
+      if (!isAuthorizedUpload(requiredUploadToken, providedUploadToken)) {
         return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
       }
 
@@ -55,7 +105,6 @@ export default {
         return jsonResponse({ error: 'No video file provided' }, 400, corsHeaders);
       }
 
-      const maxBytes = parseInt(env.MAX_UPLOAD_BYTES) || 104857600;
       if (file.size > maxBytes) {
         return jsonResponse({ error: `File too large. Max ${Math.round(maxBytes / 1048576)} MB` }, 413, corsHeaders);
       }
@@ -88,11 +137,95 @@ export default {
   },
 };
 
+async function handleChunkUpload(request, env, corsHeaders) {
+  try {
+    const uploadUrl = request.headers.get('x-upload-url');
+    const contentRange = request.headers.get('x-content-range');
+    const contentType = request.headers.get('content-type') || 'application/octet-stream';
+
+    if (!uploadUrl) {
+      return jsonResponse({ error: 'Missing x-upload-url header' }, 400, corsHeaders);
+    }
+
+    // Validate the upload URL points to Google APIs
+    if (!uploadUrl.startsWith('https://www.googleapis.com/')) {
+      return jsonResponse({ error: 'Invalid upload URL' }, 400, corsHeaders);
+    }
+
+    const driveHeaders = {
+      'Content-Type': contentType,
+    };
+    if (contentRange) {
+      driveHeaders['Content-Range'] = contentRange;
+    }
+
+    const driveRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: driveHeaders,
+      body: request.body,
+    });
+
+    // 308 Resume Incomplete means chunk was accepted, more to come
+    if (driveRes.status === 308) {
+      const range = driveRes.headers.get('range') || '';
+      return jsonResponse({ status: 'incomplete', range }, 200, corsHeaders);
+    }
+
+    const responseBody = await driveRes.text();
+    return new Response(responseBody, {
+      status: driveRes.status,
+      headers: {
+        'Content-Type': driveRes.headers.get('content-type') || 'application/json',
+        ...corsHeaders,
+      },
+    });
+  } catch (err) {
+    console.error('Chunk upload error:', err.stack || err.message || err);
+    return jsonResponse({ error: err.message || 'Chunk upload failed' }, 500, corsHeaders);
+  }
+}
+
 function jsonResponse(body, status, corsHeaders) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json', ...corsHeaders },
   });
+}
+
+function getMaxUploadBytes(env) {
+  const parsed = Number.parseInt(env.MAX_UPLOAD_BYTES, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_UPLOAD_BYTES;
+}
+
+function isAuthorizedUpload(requiredUploadToken, providedUploadToken) {
+  if (!requiredUploadToken) {
+    return true;
+  }
+
+  return typeof providedUploadToken === 'string' && providedUploadToken.trim() === requiredUploadToken;
+}
+
+function sanitizeUploadFileName(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return '';
+  }
+
+  return trimmed.replace(/[\\/:*?"<>|]+/g, '_');
+}
+
+function sanitizeMimeType(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return trimmed || 'application/octet-stream';
+}
+
+function parseUploadSize(value) {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    return null;
+  }
+
+  return parsed;
 }
 
 // --- Google Auth via Service Account JWT ---
@@ -299,4 +432,51 @@ async function uploadToDrive(accessToken, arrayBuffer, fileName, mimeType, folde
   });
 
   return res.json();
+}
+
+async function createDriveUploadSession(accessToken, fileName, mimeType, folderId, fileSize) {
+  const params = new URLSearchParams({
+    uploadType: 'resumable',
+    supportsAllDrives: 'true',
+  });
+
+  const headers = {
+    'Authorization': `Bearer ${accessToken}`,
+    'Content-Type': 'application/json; charset=UTF-8',
+    'X-Upload-Content-Type': mimeType,
+  };
+
+  if (Number.isFinite(fileSize) && fileSize >= 0) {
+    headers['X-Upload-Content-Length'] = String(fileSize);
+  }
+
+  const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files?${params}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      name: fileName,
+      parents: [folderId],
+    }),
+  });
+
+  const uploadUrl = res.headers.get('location') || res.headers.get('Location');
+  if (res.ok && uploadUrl) {
+    return uploadUrl;
+  }
+
+  const errorDetails = await safeReadResponseBody(res);
+  throw new Error(`Drive upload session create failed: ${errorDetails}`);
+}
+
+async function safeReadResponseBody(response) {
+  const text = await response.text();
+  if (!text) {
+    return `HTTP ${response.status}`;
+  }
+
+  try {
+    return JSON.stringify(JSON.parse(text));
+  } catch {
+    return text;
+  }
 }

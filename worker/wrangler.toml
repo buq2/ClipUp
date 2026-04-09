@@ -10,7 +10,8 @@ run_worker_first = ["/api/*"]
 # Only used when the local frontend dev server calls the Worker cross-origin.
 # Same-origin requests from the Worker-served frontend do not need CORS.
 ALLOWED_ORIGIN = "*"
-# Maximum upload size in bytes (100 MB)
+# App-level maximum upload size in bytes. The browser uploads media directly to
+# Google Drive after the Worker creates a resumable upload session.
 MAX_UPLOAD_BYTES = "5368709120"
 # Daily Google Drive subfolder timezone. Uploads go to YYYY-MM-DD under
 # GOOGLE_DRIVE_FOLDER_ID, creating the folder on demand.
