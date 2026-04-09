@@ -3,6 +3,7 @@
 //   GOOGLE_SERVICE_ACCOUNT_EMAIL
 //   GOOGLE_PRIVATE_KEY
 //   GOOGLE_DRIVE_FOLDER_ID
+//   UPLOAD_TOKEN (optional shared secret for uploads)
 
 const API_PATH = '/api/upload';
 const LEGACY_API_PATH = '/';
@@ -36,7 +37,16 @@ export default {
 
     try {
       const formData = await request.formData();
+      const requiredUploadToken = (env.UPLOAD_TOKEN || '').trim();
+      const providedUploadToken = formData.get('token');
       const file = formData.get('video');
+
+      if (
+        requiredUploadToken &&
+        (typeof providedUploadToken !== 'string' || providedUploadToken.trim() !== requiredUploadToken)
+      ) {
+        return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
+      }
 
       if (!file) {
         return jsonResponse({ error: 'No video file provided' }, 400, corsHeaders);

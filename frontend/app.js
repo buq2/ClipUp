@@ -36,37 +36,55 @@ const resultLink = document.getElementById('resultLink');
 const uploadAnotherBtn = document.getElementById('uploadAnother');
 const configSection = document.querySelector('.config-section');
 const workerUrlInput = document.getElementById('workerUrl');
+const uploadTokenInput = document.getElementById('uploadToken');
 const saveConfigBtn = document.getElementById('saveConfig');
 const copyLinkBtn = document.getElementById('copyLink');
 const shareableLinkInfo = document.getElementById('shareableLinkInfo');
 
 // --- Config ---
-// URL hash can contain base64-encoded JSON config: #eyJ3b3JrZXIiOiJodHRwczovLy4uLiJ9
-// Config format: { "worker": "https://..." } where bare origins are normalized
-// to https://.../api/upload.
+// URL hash can contain base64-encoded JSON config.
+// Config format: { "worker": "https://...", "token": "shared-secret" }.
 const WORKER_URL_KEY = 'clipup_worker_url';
+const UPLOAD_TOKEN_KEY = 'clipup_upload_token';
 const DEFAULT_UPLOAD_PATH = '/api/upload';
 const REMOTE_FFMPEG_BASE_URL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
 const hashConfig = window.location.hash.slice(1);
 
-const savedWorkerUrl = normalizeWorkerUrl(localStorage.getItem(WORKER_URL_KEY) || '');
-if (savedWorkerUrl) {
+const savedWorkerUrl = isLocalOrigin()
+  ? normalizeWorkerUrl(localStorage.getItem(WORKER_URL_KEY) || '')
+  : '';
+
+if (isLocalOrigin() && savedWorkerUrl) {
   localStorage.setItem(WORKER_URL_KEY, savedWorkerUrl);
 } else {
   localStorage.removeItem(WORKER_URL_KEY);
 }
 workerUrlInput.value = savedWorkerUrl;
+uploadTokenInput.value = localStorage.getItem(UPLOAD_TOKEN_KEY) || '';
 
 if (hashConfig) {
   try {
     const config = JSON.parse(atob(hashConfig));
-    if (config.worker) {
+    if (isLocalOrigin() && config.worker) {
       const url = normalizeWorkerUrl(config.worker);
       if (url) {
         localStorage.setItem(WORKER_URL_KEY, url);
         workerUrlInput.value = url;
       }
     }
+
+    if (typeof config.token === 'string') {
+      const token = config.token.trim();
+      if (token) {
+        localStorage.setItem(UPLOAD_TOKEN_KEY, token);
+        uploadTokenInput.value = token;
+      } else {
+        localStorage.removeItem(UPLOAD_TOKEN_KEY);
+        uploadTokenInput.value = '';
+      }
+    }
+
+    history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   } catch (e) {
     console.warn('Invalid config in URL hash:', e);
   }
@@ -90,12 +108,20 @@ saveConfigBtn.addEventListener('click', () => {
     saveConfigBtn.textContent = 'Auto';
   }
 
+  const uploadToken = uploadTokenInput.value.trim();
+  if (uploadToken) {
+    localStorage.setItem(UPLOAD_TOKEN_KEY, uploadToken);
+  } else {
+    localStorage.removeItem(UPLOAD_TOKEN_KEY);
+  }
+
   setTimeout(() => saveConfigBtn.textContent = 'Save', 1500);
 });
 
 copyLinkBtn.addEventListener('click', () => {
   const rawUrl = workerUrlInput.value;
   const url = normalizeWorkerUrl(rawUrl);
+  const uploadToken = uploadTokenInput.value.trim();
   if (rawUrl.trim() && !url) {
     alert('Enter a valid upload endpoint.');
     return;
@@ -106,8 +132,12 @@ copyLinkBtn.addEventListener('click', () => {
     return;
   }
 
-  const link = url
-    ? `${window.location.origin}${window.location.pathname}#${btoa(JSON.stringify({ worker: url }))}`
+  const config = {};
+  if (url) config.worker = url;
+  if (uploadToken) config.token = uploadToken;
+
+  const link = Object.keys(config).length > 0
+    ? `${window.location.origin}${window.location.pathname}#${btoa(JSON.stringify(config))}`
     : `${window.location.origin}${window.location.pathname}`;
 
   navigator.clipboard.writeText(link).then(() => {
@@ -171,6 +201,10 @@ function getUploadUrl() {
   }
 
   return isLocalOrigin() ? '' : DEFAULT_UPLOAD_PATH;
+}
+
+function getUploadToken() {
+  return (localStorage.getItem(UPLOAD_TOKEN_KEY) || '').trim();
 }
 
 async function toBlobUrl(url, mimeType) {
@@ -407,7 +441,7 @@ trimUploadBtn.addEventListener('click', async () => {
     const label = clipNameInput.value.trim();
     const clipName = label ? `${label}_${baseName}${ext}` : sourceFile.name;
 
-    await uploadToWorker(workerUrl, blob, clipName);
+    await uploadToWorker(workerUrl, blob, clipName, getUploadToken());
 
   } catch (err) {
     console.error(err);
@@ -417,10 +451,13 @@ trimUploadBtn.addEventListener('click', async () => {
   }
 });
 
-function uploadToWorker(workerUrl, blob, filename) {
+function uploadToWorker(workerUrl, blob, filename, uploadToken) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append('video', blob, filename);
+    if (uploadToken) {
+      formData.append('token', uploadToken);
+    }
 
     const xhr = new XMLHttpRequest();
 

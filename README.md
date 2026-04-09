@@ -29,7 +29,7 @@ npm install
 
 # Set secrets from your service account JSON key:
 # The folder ID is the string after /folders/ in the Drive folder URL
-./setup-secrets.sh path/to/service-account-key.json YOUR_FOLDER_ID
+./setup-secrets.sh path/to/service-account-key.json YOUR_FOLDER_ID [UPLOAD_TOKEN]
 
 # Deploy
 npm run deploy
@@ -37,7 +37,7 @@ npm run deploy
 
 After deploying, note the Worker URL (e.g., `https://clipup-worker.your-account.workers.dev`).
 
-Edit `wrangler.toml` to set `ALLOWED_ORIGIN` to your frontend's domain for production.
+If you set `UPLOAD_TOKEN`, the Worker will reject uploads unless that shared secret is present in the request.
 
 ### 3. Frontend
 
@@ -51,14 +51,27 @@ node dev-server.js
 
 The dev server sets the required `Cross-Origin-Opener-Policy` and `Cross-Origin-Embedder-Policy` headers that ffmpeg.wasm needs for `SharedArrayBuffer`.
 
-Open the page, expand **Configuration** at the bottom, and enter your Worker URL.
+Open the page, expand **Configuration** at the bottom, and enter your Worker URL. If your Worker uses an upload token, add that there too.
 
-#### Production deployment (Cloudflare Pages)
+#### Production deployment
 
-1. Push the repo to GitHub
-2. In Cloudflare Dashboard, create a Pages project
-3. Set the build output directory to `frontend/`
-4. The `_headers` file handles COOP/COEP headers automatically
+`wrangler deploy` serves both the frontend and the upload API from the same Worker deployment.
+
+#### Protected share links
+
+If you configured `UPLOAD_TOKEN`, share the site using a hash-based invite link. The token lives in the URL fragment, which the browser does not send to the Worker automatically.
+
+Production link example:
+
+```bash
+node -e 'const worker="https://clipup-worker.your-account.workers.dev"; const token="replace-me"; const config=Buffer.from(JSON.stringify({token})).toString("base64"); console.log(`${worker}/#${config}`)'
+```
+
+Local frontend link example:
+
+```bash
+node -e 'const site="http://localhost:3000"; const worker="https://clipup-worker.your-account.workers.dev/api/upload"; const token="replace-me"; const config=Buffer.from(JSON.stringify({worker, token})).toString("base64"); console.log(`${site}/#${config}`)'
+```
 
 ## Limitations
 
