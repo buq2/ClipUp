@@ -12,3 +12,6 @@ run_worker_first = ["/api/*"]
 ALLOWED_ORIGIN = "*"
 # Maximum upload size in bytes (100 MB)
 MAX_UPLOAD_BYTES = "5368709120"
+# Daily Google Drive subfolder timezone. Uploads go to YYYY-MM-DD under
+# GOOGLE_DRIVE_FOLDER_ID, creating the folder on demand.
+UPLOAD_DATE_TIMEZONE = "Europe/Helsinki"

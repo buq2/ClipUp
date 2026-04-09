@@ -7,10 +7,13 @@
 
 const API_PATH = '/api/upload';
 const LEGACY_API_PATH = '/';
+const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 
 // Token cache is per-isolate; redeployment resets it.
 let cachedToken = null;
 let tokenExpiry = 0;
+let cachedDailyFolderKey = '';
+let cachedDailyFolderId = '';
 
 export default {
   async fetch(request, env) {
@@ -62,7 +65,8 @@ export default {
       const fileName = file.name || `clip-${Date.now()}.mp4`;
       const mimeType = file.type || 'video/mp4';
 
-      const folderId = (env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
+      const rootFolderId = (env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
+      const folderId = await resolveUploadFolderId(accessToken, env, rootFolderId);
       console.log('Uploading to folder:', folderId, 'length:', folderId.length);
       const driveResponse = await uploadToDrive(accessToken, arrayBuffer, fileName, mimeType, folderId);
 
@@ -163,6 +167,104 @@ async function getAccessToken(env) {
   cachedToken = tokenData.access_token;
   tokenExpiry = now + (tokenData.expires_in || 3600);
   return cachedToken;
+}
+
+function getUploadDateParts(env, now = new Date()) {
+  const timeZone = (env.UPLOAD_DATE_TIMEZONE || 'Europe/Helsinki').trim() || 'Europe/Helsinki';
+  const formatter = new Intl.DateTimeFormat('en', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const parts = formatter.formatToParts(now);
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  const day = parts.find((part) => part.type === 'day')?.value;
+
+  if (!year || !month || !day) {
+    throw new Error(`Could not format upload date for time zone "${timeZone}"`);
+  }
+
+  return {
+    timeZone,
+    folderName: `${year}-${month}-${day}`,
+  };
+}
+
+async function resolveUploadFolderId(accessToken, env, rootFolderId) {
+  if (!rootFolderId) {
+    throw new Error('GOOGLE_DRIVE_FOLDER_ID is not configured');
+  }
+
+  const { timeZone, folderName } = getUploadDateParts(env);
+  const cacheKey = `${rootFolderId}:${timeZone}:${folderName}`;
+
+  if (cachedDailyFolderKey === cacheKey && cachedDailyFolderId) {
+    return cachedDailyFolderId;
+  }
+
+  const existingFolderId = await findChildFolderId(accessToken, rootFolderId, folderName);
+  const folderId = existingFolderId || await createChildFolder(accessToken, rootFolderId, folderName);
+
+  cachedDailyFolderKey = cacheKey;
+  cachedDailyFolderId = folderId;
+  return folderId;
+}
+
+async function findChildFolderId(accessToken, parentFolderId, folderName) {
+  const params = new URLSearchParams({
+    q: [
+      `mimeType = '${DRIVE_FOLDER_MIME_TYPE}'`,
+      `name = '${escapeDriveQueryValue(folderName)}'`,
+      `'${parentFolderId}' in parents`,
+      'trashed = false',
+    ].join(' and '),
+    fields: 'files(id,name)',
+    pageSize: '1',
+    corpora: 'allDrives',
+    includeItemsFromAllDrives: 'true',
+    supportsAllDrives: 'true',
+  });
+
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+    },
+  });
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw new Error(`Drive folder lookup failed: ${JSON.stringify(data)}`);
+  }
+
+  return data.files?.[0]?.id || '';
+}
+
+async function createChildFolder(accessToken, parentFolderId, folderName) {
+  const res = await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: folderName,
+      mimeType: DRIVE_FOLDER_MIME_TYPE,
+      parents: [parentFolderId],
+    }),
+  });
+  const data = await res.json();
+
+  if (!res.ok || !data.id) {
+    throw new Error(`Drive folder create failed: ${JSON.stringify(data)}`);
+  }
+
+  return data.id;
+}
+
+function escapeDriveQueryValue(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
 // --- Google Drive Upload (multipart) ---

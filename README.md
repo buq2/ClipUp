@@ -7,7 +7,7 @@ Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the br
 1. Jumper drops a video file onto the page
 2. Selects the relevant portion using trim controls
 3. ffmpeg.wasm trims the clip with `-c copy` (lossless, fast — cuts at nearest keyframes)
-4. Trimmed clip is uploaded to a Cloudflare Worker, which stores it in Google Drive
+4. Trimmed clip is uploaded to a Cloudflare Worker, which stores it in a daily `YYYY-MM-DD` folder in Google Drive
 
 ## Setup
 
@@ -38,6 +38,8 @@ npm run deploy
 After deploying, note the Worker URL (e.g., `https://clipup-worker.your-account.workers.dev`).
 
 If you set `UPLOAD_TOKEN`, the Worker will reject uploads unless that shared secret is present in the request.
+
+Uploads are placed into a daily subfolder under `GOOGLE_DRIVE_FOLDER_ID`. The Worker creates the folder automatically on first upload of the day. By default the date is calculated in the `Europe/Helsinki` timezone; change `UPLOAD_DATE_TIMEZONE` in `worker/wrangler.toml` if needed.
 
 ### 3. Frontend
 
