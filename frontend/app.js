@@ -93,7 +93,6 @@ if (hashConfig) {
       }
     }
 
-    history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   } catch (e) {
     console.warn('Invalid config in URL hash:', e);
   }
