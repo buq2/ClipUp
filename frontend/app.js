@@ -59,7 +59,6 @@ const statusText = document.getElementById('statusText');
 const progressFill = document.getElementById('progressFill');
 const result = document.getElementById('result');
 const resultTitle = document.getElementById('resultTitle');
-const resultLink = document.getElementById('resultLink');
 const resultList = document.getElementById('resultList');
 const uploadAnotherBtn = document.getElementById('uploadAnother');
 const configSection = document.querySelector('.config-section');
@@ -343,9 +342,6 @@ function clearImagePreviews() {
 function resetResultView() {
   result.classList.add('hidden');
   resultTitle.textContent = 'Upload complete!';
-  resultLink.href = '#';
-  resultLink.textContent = 'View on Google Drive';
-  resultLink.classList.remove('hidden');
   resultList.innerHTML = '';
   resultList.classList.add('hidden');
 }
@@ -359,14 +355,7 @@ function showUploadResult(title, uploads) {
   const entries = uploads.filter((upload) => upload && upload.name);
   const shouldShowList = entries.length > 1;
 
-  if (entries.length === 1 && entries[0].link) {
-    resultLink.href = entries[0].link;
-    resultLink.classList.remove('hidden');
-  } else {
-    resultLink.classList.add('hidden');
-  }
-
-  if (shouldShowList) {
+  if (shouldShowList || entries.length === 1) {
     entries.forEach((upload) => {
       const li = document.createElement('li');
       if (upload.link) {
