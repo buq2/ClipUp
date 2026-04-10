@@ -951,13 +951,13 @@ async function loadFFmpeg() {
   ffmpegLoaded = true;
 }
 
-function getVideoTrimJob(inputName, startTime, duration) {
-  const ext = getExtension(sourceFile.name);
+function getVideoTrimJob(inputName, startTime, duration, file) {
+  const ext = getExtension(file.name);
   const outputName = `output${ext}`;
   return {
     outputExt: ext,
     outputName,
-    mimeType: sourceFile.type || 'video/mp4',
+    mimeType: file.type || 'video/mp4',
     statusLabel: 'Trimming...',
     args: [
       '-ss', startTime.toString(),
@@ -1000,55 +1000,80 @@ trimUploadBtn.addEventListener('click', async () => {
 
   trimUploadBtn.disabled = true;
 
-  try {
-    if (sourceMode === 'images') {
+  if (sourceMode === 'images') {
+    try {
       await uploadSelectedImages(workerUrl);
-    } else {
-      await trimAndUploadVideo(workerUrl);
+    } catch (err) {
+      console.error(err);
+      showStatus('Error: ' + err.message, 0);
+    } finally {
+      updatePrimaryActionLabel();
     }
+    return;
+  }
+
+  // Capture current state before advancing
+  const trimFile = sourceFile;
+  const trimStart = parseFloat(rangeStart.value);
+  const trimEnd = parseFloat(rangeEnd.value);
+  const queueIndex = activeQueueIndex;
+
+  // Save range and record it as uploaded immediately
+  if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+    videoQueue[queueIndex].trimStart = trimStart;
+    videoQueue[queueIndex].trimEnd = trimEnd;
+    videoQueue[queueIndex].uploadedRanges.push({ start: trimStart, end: trimEnd });
+    renderUploadedRanges();
+  }
+
+  // Advance to next file immediately so user can keep working
+  advanceToNextPending(queueIndex);
+  updatePrimaryActionLabel();
+
+  try {
+    await trimAndUploadVideo(workerUrl, trimFile, trimStart, trimEnd, queueIndex);
   } catch (err) {
     console.error(err);
-    showStatus('Error: ' + err.message, 0);
-    if (activeQueueIndex >= 0 && activeQueueIndex < videoQueue.length) {
-      videoQueue[activeQueueIndex].error = err.message;
+    if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+      videoQueue[queueIndex].error = err.message;
       renderVideoQueue();
     }
-  } finally {
-    updatePrimaryActionLabel();
+    // Only show error status if user is still on this file
+    if (activeQueueIndex === queueIndex) {
+      showStatus('Error: ' + err.message, 0);
+    }
   }
 });
 
-async function trimAndUploadVideo(workerUrl) {
+async function trimAndUploadVideo(workerUrl, trimFile, startTime, endTime, queueIndex) {
   await loadFFmpeg();
 
-  const startTime = parseFloat(rangeStart.value);
-  const endTime = parseFloat(rangeEnd.value);
   const duration = endTime - startTime;
-  const queueIndex = activeQueueIndex;
 
   if (duration <= 0) {
     throw new Error('Invalid trim range.');
   }
 
-  showStatus('Reading file...', 0);
-  const ext = getExtension(sourceFile.name);
+  const ext = getExtension(trimFile.name);
   const inputName = 'input' + ext;
   let outputName = '';
 
   try {
-    await ffmpeg.writeFile(inputName, await fetchFile(sourceFile));
+    await ffmpeg.writeFile(inputName, await fetchFile(trimFile));
 
-    const trimJob = getVideoTrimJob(inputName, startTime, duration);
+    const trimJob = getVideoTrimJob(inputName, startTime, duration, trimFile);
     outputName = trimJob.outputName;
 
     ffmpegProgressLabel = trimJob.statusLabel;
-    showStatus(trimJob.statusLabel, 0);
+    if (activeQueueIndex === queueIndex) {
+      showStatus(trimJob.statusLabel, 0);
+    }
     await runFfmpeg(trimJob.args, 'ffmpeg failed while trimming the video.');
 
     const data = await ffmpeg.readFile(outputName);
     const blob = new Blob([data.buffer], { type: trimJob.mimeType });
 
-    const baseName = sourceFile.name.replace(/\.[^.]+$/, '');
+    const baseName = trimFile.name.replace(/\.[^.]+$/, '');
     const label = clipNameInput.value.trim();
     let clipSuffix = '';
     if (queueIndex >= 0 && queueIndex < videoQueue.length) {
@@ -1056,20 +1081,11 @@ async function trimAndUploadVideo(workerUrl) {
       if (videoQueue[queueIndex].clipCount > 1) {
         clipSuffix = `_clip${videoQueue[queueIndex].clipCount}`;
       }
-      videoQueue[queueIndex].trimStart = startTime;
-      videoQueue[queueIndex].trimEnd = endTime;
-      videoQueue[queueIndex].uploadedRanges.push({ start: startTime, end: endTime });
     }
     const clipName = buildUploadFilename(`${baseName}${clipSuffix}${trimJob.outputExt}`, label);
 
     // Start upload in background
     startBackgroundUpload(workerUrl, blob, clipName, queueIndex);
-
-    // Show uploaded ranges on timeline
-    renderUploadedRanges();
-
-    // Advance to next pending file if in a queue
-    advanceToNextPending(queueIndex);
   } finally {
     ffmpegProgressLabel = 'Trimming...';
     await deleteFfmpegFile(inputName);
