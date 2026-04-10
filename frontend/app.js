@@ -1106,7 +1106,10 @@ function advanceToNextPending(justFinishedIndex) {
     return;
   }
 
-  const nextIndex = videoQueue.findIndex((entry, i) => i !== justFinishedIndex && entry.status === 'pending');
+  let nextIndex = -1;
+  for (let i = justFinishedIndex + 1; i < videoQueue.length; i++) {
+    if (videoQueue[i].status === 'pending') { nextIndex = i; break; }
+  }
   if (nextIndex >= 0) {
     hideStatus();
     selectQueueItem(nextIndex);
