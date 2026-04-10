@@ -802,7 +802,7 @@ function handleSelectedFiles(files) {
 function loadVideos(files) {
   resetSelectionState();
   setSourceMode('video');
-  videoQueue = files.map((file) => ({ file, status: 'pending', link: '', error: '' }));
+  videoQueue = files.map((file) => ({ file, status: 'pending', link: '', error: '', trimStart: null, trimEnd: null }));
   activeQueueIndex = -1;
 
   editor.classList.remove('hidden');
@@ -815,8 +815,16 @@ function loadVideos(files) {
   selectQueueItem(0);
 }
 
+function saveCurrentTrimRange() {
+  if (activeQueueIndex >= 0 && activeQueueIndex < videoQueue.length) {
+    videoQueue[activeQueueIndex].trimStart = parseFloat(rangeStart.value) || 0;
+    videoQueue[activeQueueIndex].trimEnd = parseFloat(rangeEnd.value) || 0;
+  }
+}
+
 function selectQueueItem(index) {
   if (index < 0 || index >= videoQueue.length) return;
+  saveCurrentTrimRange();
   activeQueueIndex = index;
   const entry = videoQueue[index];
   sourceFile = entry.file;
@@ -829,12 +837,20 @@ function selectQueueItem(index) {
     const dur = video.duration;
     rangeStart.max = dur;
     rangeEnd.max = dur;
-    rangeStart.value = 0;
-    rangeEnd.value = dur;
     rangeStart.step = 0.1;
     rangeEnd.step = 0.1;
+
+    if (entry.trimStart !== null && entry.trimEnd !== null) {
+      rangeStart.value = entry.trimStart;
+      rangeEnd.value = entry.trimEnd;
+    } else {
+      rangeStart.value = 0;
+      rangeEnd.value = dur;
+    }
+
     updateTimelineScale();
     updateLabels();
+    updateRangeHighlight();
     updatePlayhead();
   }, { once: true });
 
@@ -1047,6 +1063,12 @@ async function trimAndUploadVideo(workerUrl) {
     const baseName = sourceFile.name.replace(/\.[^.]+$/, '');
     const label = clipNameInput.value.trim();
     const clipName = buildUploadFilename(`${baseName}${trimJob.outputExt}`, label);
+
+    // Remember the trim range for this queue entry
+    if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+      videoQueue[queueIndex].trimStart = startTime;
+      videoQueue[queueIndex].trimEnd = endTime;
+    }
 
     // Start upload in background
     startBackgroundUpload(workerUrl, blob, clipName, queueIndex);
