@@ -300,6 +300,17 @@ video {
   left: 100%;
 }
 
+.uploaded-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(46, 160, 67, 0.25);
+  border-left: 1px solid rgba(86, 211, 100, 0.5);
+  border-right: 1px solid rgba(86, 211, 100, 0.5);
+  pointer-events: none;
+  z-index: 0;
+}
+
 .playhead {
   position: absolute;
   top: 0;
