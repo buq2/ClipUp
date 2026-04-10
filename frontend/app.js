@@ -1109,9 +1109,7 @@ function startBackgroundUpload(workerUrl, blob, clipName, queueIndex) {
     clipName,
     getUploadToken(),
     (pct) => {
-      if (queueIndex < 0 || activeQueueIndex === queueIndex) {
-        showStatus(`Uploading ${clipName}... ${pct}%`, pct);
-      }
+      showStatus(`Uploading ${clipName}... ${pct}%`, pct);
     },
   ).then(() => {
     if (queueIndex >= 0 && queueIndex < videoQueue.length) {
