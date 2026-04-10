@@ -49,8 +49,6 @@ const timelineScaleStops = Array.from(document.querySelectorAll('[data-scale-sto
 const startLabel = document.getElementById('startLabel');
 const endLabel = document.getElementById('endLabel');
 const durationLabel = document.getElementById('durationLabel');
-const setStartBtn = document.getElementById('setStart');
-const setEndBtn = document.getElementById('setEnd');
 const previewBtn = document.getElementById('previewTrim');
 const clipNameInput = document.getElementById('clipName');
 const trimUploadBtn = document.getElementById('trimUpload');
@@ -900,14 +898,6 @@ rangeEnd.addEventListener('input', () => {
 });
 
 // --- Trim buttons ---
-setStartBtn.addEventListener('click', () => {
-  moveTrimStartTo(video.currentTime);
-});
-
-setEndBtn.addEventListener('click', () => {
-  moveTrimEndTo(video.currentTime);
-});
-
 previewBtn.addEventListener('click', () => {
   const { start, end } = getTrimRange();
   video.currentTime = start;
