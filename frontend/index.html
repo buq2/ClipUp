@@ -38,11 +38,15 @@
 
     <div id="dropZone" class="drop-zone">
       <span class="drop-zone__icon">&#127909;</span>
-      <p>Drag & drop one video or multiple images here<br>or click to browse</p>
+      <p>Drag & drop videos or images here<br>or click to browse</p>
       <input type="file" id="fileInput" accept="video/*,image/*" multiple hidden>
     </div>
 
     <div id="editor" class="editor hidden">
+      <div id="videoQueue" class="video-queue hidden">
+        <ul id="videoQueueList" class="video-queue__list"></ul>
+      </div>
+
       <div id="videoEditor">
         <video id="videoPlayer" controls></video>
 

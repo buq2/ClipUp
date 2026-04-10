@@ -18,6 +18,12 @@ let remoteFfmpegAssets = null;
 let timelineInteraction = null;
 let ffmpegProgressLabel = 'Trimming...';
 
+// Video queue: array of { file, status, link, error }
+// status: 'pending' | 'trimming' | 'uploading' | 'done' | 'error'
+let videoQueue = [];
+let activeQueueIndex = -1;
+let backgroundUploads = 0;
+
 const MIN_TRIM_DURATION = 0.1;
 const TIMELINE_DRAG_THRESHOLD_PX = 4;
 
@@ -25,6 +31,8 @@ const TIMELINE_DRAG_THRESHOLD_PX = 4;
 const dropZone = document.getElementById('dropZone');
 const fileInput = document.getElementById('fileInput');
 const editor = document.getElementById('editor');
+const videoQueue$ = document.getElementById('videoQueue');
+const videoQueueList = document.getElementById('videoQueueList');
 const videoEditor = document.getElementById('videoEditor');
 const imageEditor = document.getElementById('imageEditor');
 const video = document.getElementById('videoPlayer');
@@ -380,9 +388,18 @@ function showUploadResult(title, uploads) {
 }
 
 function updatePrimaryActionLabel() {
-  trimUploadBtn.textContent = sourceMode === 'images'
-    ? (imageFiles.length > 1 ? `Upload ${imageFiles.length} Images` : 'Upload Image')
-    : 'Trim & Upload';
+  if (sourceMode === 'images') {
+    trimUploadBtn.textContent = imageFiles.length > 1 ? `Upload ${imageFiles.length} Images` : 'Upload Image';
+    trimUploadBtn.disabled = false;
+  } else if (videoQueue.length > 1) {
+    const entry = videoQueue[activeQueueIndex];
+    const queued = entry && (entry.status === 'done' || entry.status === 'uploading');
+    trimUploadBtn.textContent = queued ? 'Already queued' : 'Trim & Upload';
+    trimUploadBtn.disabled = !!queued;
+  } else {
+    trimUploadBtn.textContent = 'Trim & Upload';
+    trimUploadBtn.disabled = false;
+  }
 }
 
 function setSourceMode(mode) {
@@ -432,6 +449,10 @@ function resetSelectionState() {
   sourceFile = null;
   sourceMode = null;
   imageFiles = [];
+  videoQueue = [];
+  activeQueueIndex = -1;
+  videoQueue$.classList.add('hidden');
+  videoQueueList.innerHTML = '';
   fileInput.value = '';
 
   rangeStart.max = 0;
@@ -764,8 +785,8 @@ function handleSelectedFiles(files) {
   const videos = files.filter((_, index) => kinds[index] === 'video');
   const images = files.filter((_, index) => kinds[index] === 'image');
 
-  if (videos.length === 1 && images.length === 0 && files.length === 1) {
-    loadVideo(videos[0]);
+  if (videos.length > 0 && images.length === 0) {
+    loadVideos(videos);
     return;
   }
 
@@ -774,25 +795,35 @@ function handleSelectedFiles(files) {
     return;
   }
 
-  if (videos.length > 1) {
-    alert('Please select one video at a time. Multiple image uploads are supported.');
-    return;
-  }
-
-  alert('Select either one video or one or more images. Mixed selections are not supported.');
+  alert('Select either videos or images. Mixed selections are not supported.');
 }
 
 // --- Video loading ---
-function loadVideo(file) {
+function loadVideos(files) {
   resetSelectionState();
   setSourceMode('video');
-  sourceFile = file;
-  activeVideoUrl = URL.createObjectURL(file);
-  video.src = activeVideoUrl;
+  videoQueue = files.map((file) => ({ file, status: 'pending', link: '', error: '' }));
+  activeQueueIndex = -1;
+
   editor.classList.remove('hidden');
   dropZone.classList.add('hidden');
   resetResultView();
   hideStatus();
+
+  videoQueue$.classList.toggle('hidden', files.length <= 1);
+  renderVideoQueue();
+  selectQueueItem(0);
+}
+
+function selectQueueItem(index) {
+  if (index < 0 || index >= videoQueue.length) return;
+  activeQueueIndex = index;
+  const entry = videoQueue[index];
+  sourceFile = entry.file;
+
+  clearVideoSource();
+  activeVideoUrl = URL.createObjectURL(entry.file);
+  video.src = activeVideoUrl;
 
   video.addEventListener('loadedmetadata', () => {
     const dur = video.duration;
@@ -806,6 +837,40 @@ function loadVideo(file) {
     updateLabels();
     updatePlayhead();
   }, { once: true });
+
+  renderVideoQueue();
+  updatePrimaryActionLabel();
+}
+
+function renderVideoQueue() {
+  videoQueueList.innerHTML = '';
+  videoQueue.forEach((entry, index) => {
+    const li = document.createElement('li');
+    li.className = 'video-queue__item' + (index === activeQueueIndex ? ' is-active' : '');
+    li.addEventListener('click', () => selectQueueItem(index));
+
+    const name = document.createElement('span');
+    name.className = 'video-queue__item-name';
+    name.textContent = entry.file.name;
+    li.appendChild(name);
+
+    if (entry.status === 'uploading') {
+      li.appendChild(makeBadge('uploading', 'Uploading'));
+    } else if (entry.status === 'done') {
+      li.appendChild(makeBadge('done', 'Done'));
+    } else if (entry.status === 'error') {
+      li.appendChild(makeBadge('error', 'Error'));
+    }
+
+    videoQueueList.appendChild(li);
+  });
+}
+
+function makeBadge(type, text) {
+  const badge = document.createElement('span');
+  badge.className = `video-queue__item-badge video-queue__item-badge--${type}`;
+  badge.textContent = text;
+  return badge;
 }
 
 function loadImages(files) {
@@ -922,6 +987,12 @@ trimUploadBtn.addEventListener('click', async () => {
   if (sourceMode === 'video' && !sourceFile) return;
   if (sourceMode === 'images' && imageFiles.length === 0) return;
 
+  // Skip if this queue entry is already uploading/done
+  if (activeQueueIndex >= 0 && activeQueueIndex < videoQueue.length) {
+    const entry = videoQueue[activeQueueIndex];
+    if (entry.status === 'uploading' || entry.status === 'done') return;
+  }
+
   trimUploadBtn.disabled = true;
 
   try {
@@ -933,8 +1004,13 @@ trimUploadBtn.addEventListener('click', async () => {
   } catch (err) {
     console.error(err);
     showStatus('Error: ' + err.message, 0);
+    if (activeQueueIndex >= 0 && activeQueueIndex < videoQueue.length) {
+      videoQueue[activeQueueIndex].status = 'error';
+      videoQueue[activeQueueIndex].error = err.message;
+      renderVideoQueue();
+    }
   } finally {
-    trimUploadBtn.disabled = false;
+    updatePrimaryActionLabel();
   }
 });
 
@@ -944,6 +1020,7 @@ async function trimAndUploadVideo(workerUrl) {
   const startTime = parseFloat(rangeStart.value);
   const endTime = parseFloat(rangeEnd.value);
   const duration = endTime - startTime;
+  const queueIndex = activeQueueIndex;
 
   if (duration <= 0) {
     throw new Error('Invalid trim range.');
@@ -971,22 +1048,101 @@ async function trimAndUploadVideo(workerUrl) {
     const label = clipNameInput.value.trim();
     const clipName = buildUploadFilename(`${baseName}${trimJob.outputExt}`, label);
 
-    showStatus('Preparing upload...', 0);
-    const response = await uploadToWorker(
-      workerUrl,
-      blob,
-      clipName,
-      getUploadToken(),
-      (pct) => showStatus(`Uploading... ${pct}%`, pct),
-    );
+    // Start upload in background
+    startBackgroundUpload(workerUrl, blob, clipName, queueIndex);
 
-    showUploadResult('Upload complete!', [
-      { name: clipName, link: response.link || '' },
-    ]);
+    // Advance to next pending file if in a queue
+    advanceToNextPending(queueIndex);
   } finally {
     ffmpegProgressLabel = 'Trimming...';
     await deleteFfmpegFile(inputName);
     await deleteFfmpegFile(outputName);
+  }
+}
+
+function startBackgroundUpload(workerUrl, blob, clipName, queueIndex) {
+  if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+    videoQueue[queueIndex].status = 'uploading';
+    renderVideoQueue();
+  }
+
+  backgroundUploads++;
+  showStatus(`Uploading ${clipName}...`, 0);
+
+  uploadToWorker(
+    workerUrl,
+    blob,
+    clipName,
+    getUploadToken(),
+    (pct) => {
+      // Only show upload progress if user is not trimming another file
+      if (queueIndex < 0 || activeQueueIndex === queueIndex) {
+        showStatus(`Uploading ${clipName}... ${pct}%`, pct);
+      }
+    },
+  ).then((response) => {
+    if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+      videoQueue[queueIndex].status = 'done';
+      videoQueue[queueIndex].link = response.link || '';
+      renderVideoQueue();
+    }
+    backgroundUploads--;
+    checkAllUploadsComplete();
+  }).catch((err) => {
+    console.error('Background upload error:', err);
+    if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+      videoQueue[queueIndex].status = 'error';
+      videoQueue[queueIndex].error = err.message;
+      renderVideoQueue();
+    }
+    backgroundUploads--;
+    checkAllUploadsComplete();
+  });
+}
+
+function advanceToNextPending(justFinishedIndex) {
+  if (videoQueue.length <= 1) {
+    // Single file mode — nothing to advance to, status shown by upload callbacks
+    return;
+  }
+
+  const nextIndex = videoQueue.findIndex((entry, i) => i !== justFinishedIndex && entry.status === 'pending');
+  if (nextIndex >= 0) {
+    hideStatus();
+    selectQueueItem(nextIndex);
+  }
+}
+
+function checkAllUploadsComplete() {
+  if (backgroundUploads > 0) return;
+
+  const results = videoQueue.filter((e) => e.status === 'done');
+  const errors = videoQueue.filter((e) => e.status === 'error');
+
+  if (videoQueue.length <= 1 && results.length === 1) {
+    showUploadResult('Upload complete!', [
+      { name: results[0].file.name, link: results[0].link },
+    ]);
+    return;
+  }
+
+  if (videoQueue.length <= 1 && errors.length === 1) {
+    showStatus('Error: ' + errors[0].error, 0);
+    return;
+  }
+
+  // Multi-file: show combined results
+  const pending = videoQueue.filter((e) => e.status === 'pending');
+  if (pending.length > 0) return; // Still files to trim
+
+  const uploads = results.map((e) => ({ name: e.file.name, link: e.link }));
+  if (uploads.length > 0) {
+    const title = errors.length > 0
+      ? `${uploads.length} uploaded, ${errors.length} failed`
+      : `${uploads.length} clip${uploads.length === 1 ? '' : 's'} uploaded!`;
+    showUploadResult(title, uploads);
+  } else if (errors.length > 0) {
+    showStatus('Error: ' + errors[0].error, 0);
   }
 }
 
