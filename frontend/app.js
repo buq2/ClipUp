@@ -399,11 +399,26 @@ function renderImageSelection() {
     const card = document.createElement('div');
     card.className = 'image-card';
 
+    const imgWrap = document.createElement('div');
+    imgWrap.className = 'image-card__img-wrap';
+
     const img = document.createElement('img');
     img.src = imagePreviewUrls[index];
     img.alt = file.name;
     img.loading = 'lazy';
-    card.appendChild(img);
+    imgWrap.appendChild(img);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'image-card__remove';
+    removeBtn.type = 'button';
+    removeBtn.textContent = '\u00d7';
+    removeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeImage(index);
+    });
+    imgWrap.appendChild(removeBtn);
+
+    card.appendChild(imgWrap);
 
     const meta = document.createElement('div');
     meta.className = 'image-card__meta';
@@ -421,6 +436,22 @@ function renderImageSelection() {
     card.appendChild(meta);
     imageGrid.appendChild(card);
   });
+}
+
+function removeImage(index) {
+  URL.revokeObjectURL(imagePreviewUrls[index]);
+  imageFiles.splice(index, 1);
+  imagePreviewUrls.splice(index, 1);
+
+  if (imageFiles.length === 0) {
+    resetSelectionState();
+    editor.classList.add('hidden');
+    dropZone.classList.remove('hidden');
+    return;
+  }
+
+  renderImageSelection();
+  updatePrimaryActionLabel();
 }
 
 function resetSelectionState() {

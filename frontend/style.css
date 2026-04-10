@@ -157,12 +157,43 @@ h1 {
   overflow: hidden;
 }
 
+.image-card__img-wrap {
+  position: relative;
+}
+
 .image-card img {
   display: block;
   width: 100%;
   aspect-ratio: 1;
   object-fit: cover;
   background: #0a1022;
+}
+
+.image-card__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.image-card:hover .image-card__remove {
+  opacity: 1;
+}
+
+.image-card__remove:hover {
+  background: rgba(248, 81, 73, 0.85);
 }
 
 .image-card__meta {
