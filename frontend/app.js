@@ -15,6 +15,7 @@ let imageFiles = [];
 let imagePreviewUrls = [];
 let activeVideoUrl = '';
 let remoteFfmpegAssets = null;
+let ffmpegLoadPromise = null;
 let timelineInteraction = null;
 let ffmpegProgressLabel = 'Trimming...';
 
@@ -294,9 +295,23 @@ function buildDriveLink(fileId) {
 }
 
 async function toBlobUrl(url, mimeType) {
-  const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
-  if (!response.ok) {
-    throw new Error(`Failed to load ffmpeg asset: ${url}`);
+  let response;
+
+  if (typeof caches !== 'undefined') {
+    const cache = await caches.open('ffmpeg-assets');
+    response = await cache.match(url);
+    if (!response) {
+      response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+      if (!response.ok) {
+        throw new Error(`Failed to load ffmpeg asset: ${url}`);
+      }
+      await cache.put(url, response.clone());
+    }
+  } else {
+    response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (!response.ok) {
+      throw new Error(`Failed to load ffmpeg asset: ${url}`);
+    }
   }
 
   const data = await response.arrayBuffer();
@@ -830,7 +845,22 @@ function handleSelectedFiles(files) {
 }
 
 // --- Video loading ---
+function preloadFfmpeg() {
+  if (!ffmpegLoadPromise) {
+    ffmpegLoadPromise = (async () => {
+      const { FFmpeg } = FFmpegWASM;
+      const instance = new FFmpeg();
+      await instance.load(await getFfmpegAssets());
+      return instance;
+    })();
+    ffmpegLoadPromise.catch(() => {
+      ffmpegLoadPromise = null;
+    });
+  }
+}
+
 function loadVideos(files) {
+  preloadFfmpeg();
   resetSelectionState();
   setSourceMode('video');
   videoQueue = files.map((file) => ({ file, activeUploads: 0, doneCount: 0, error: '', trimStart: null, trimEnd: null, clipCount: 0, uploadedRanges: [] }));
@@ -972,13 +1002,11 @@ async function loadFFmpeg() {
   if (ffmpegLoaded) return;
   showStatus('Loading video trimmer...', 0);
 
-  const { FFmpeg } = FFmpegWASM;
-  ffmpeg = new FFmpeg();
+  preloadFfmpeg();
+  ffmpeg = await ffmpegLoadPromise;
   ffmpeg.on('progress', ({ progress }) => {
     showStatus(ffmpegProgressLabel, Math.round(progress * 100));
   });
-
-  await ffmpeg.load(await getFfmpegAssets());
   ffmpegLoaded = true;
 }
 
