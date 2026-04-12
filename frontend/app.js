@@ -53,6 +53,7 @@ const durationLabel = document.getElementById('durationLabel');
 const previewBtn = document.getElementById('previewTrim');
 const clipNameInput = document.getElementById('clipName');
 const trimUploadBtn = document.getElementById('trimUpload');
+const fullUploadBtn = document.getElementById('fullUpload');
 const status = document.getElementById('status');
 const statusText = document.getElementById('statusText');
 const progressFill = document.getElementById('progressFill');
@@ -392,8 +393,10 @@ function showUploadResult(title, uploads) {
 function updatePrimaryActionLabel() {
   if (sourceMode === 'images') {
     trimUploadBtn.textContent = imageFiles.length > 1 ? `Upload ${imageFiles.length} Images` : 'Upload Image';
+    fullUploadBtn.classList.add('hidden');
   } else {
     trimUploadBtn.textContent = 'Trim & Upload';
+    fullUploadBtn.classList.remove('hidden');
   }
   trimUploadBtn.disabled = false;
 }
@@ -845,14 +848,19 @@ function handleSelectedFiles(files) {
 }
 
 // --- Video loading ---
+
+function createFfmpegInstance() {
+  return (async () => {
+    const { FFmpeg } = FFmpegWASM;
+    const instance = new FFmpeg();
+    await instance.load(await getFfmpegAssets());
+    return instance;
+  })();
+}
+
 function preloadFfmpeg() {
   if (!ffmpegLoadPromise) {
-    ffmpegLoadPromise = (async () => {
-      const { FFmpeg } = FFmpegWASM;
-      const instance = new FFmpeg();
-      await instance.load(await getFfmpegAssets());
-      return instance;
-    })();
+    ffmpegLoadPromise = createFfmpegInstance();
     ffmpegLoadPromise.catch(() => {
       ffmpegLoadPromise = null;
     });
@@ -1002,7 +1010,10 @@ async function loadFFmpeg() {
   if (ffmpegLoaded) return;
   showStatus('Loading video trimmer...', 0);
 
-  preloadFfmpeg();
+  if (!ffmpegLoadPromise) {
+    ffmpegLoadPromise = createFfmpegInstance();
+  }
+
   ffmpeg = await ffmpegLoadPromise;
   ffmpeg.on('progress', ({ progress }) => {
     showStatus(ffmpegProgressLabel, Math.round(progress * 100));
@@ -1104,8 +1115,56 @@ trimUploadBtn.addEventListener('click', async () => {
   }
 });
 
+fullUploadBtn.addEventListener('click', async () => {
+  const workerUrl = getUploadUrl();
+  if (!workerUrl) {
+    alert('Please set the upload endpoint in the Configuration section first.');
+    return;
+  }
+  if (!sourceFile) return;
+
+  fullUploadBtn.disabled = true;
+  const queueIndex = activeQueueIndex;
+
+  advanceToNextPending(queueIndex);
+  updatePrimaryActionLabel();
+
+  try {
+    await uploadWithoutTrimming(workerUrl, sourceFile, queueIndex);
+  } catch (err) {
+    console.error(err);
+    if (queueIndex >= 0 && queueIndex < videoQueue.length) {
+      videoQueue[queueIndex].error = err.message;
+      renderVideoQueue();
+    }
+    if (activeQueueIndex === queueIndex) {
+      showStatus('Error: ' + err.message, 0);
+    }
+  } finally {
+    fullUploadBtn.disabled = false;
+  }
+});
+
+async function uploadWithoutTrimming(workerUrl, file, queueIndex) {
+  const label = clipNameInput.value.trim();
+  const clipName = buildUploadFilename(file.name, label);
+  startBackgroundUpload(workerUrl, file, clipName, queueIndex);
+}
+
 async function trimAndUploadVideo(workerUrl, trimFile, startTime, endTime, queueIndex) {
-  await loadFFmpeg();
+  try {
+    await loadFFmpeg();
+  } catch (err) {
+    console.error('Failed to load ffmpeg:', err);
+    const fallback = confirm(
+      'Video trimmer failed to load on this device. Upload the full video without trimming?'
+    );
+    if (fallback) {
+      await uploadWithoutTrimming(workerUrl, trimFile, queueIndex);
+      return;
+    }
+    throw new Error('Video trimmer is not supported on this device.');
+  }
 
   const duration = endTime - startTime;
 
