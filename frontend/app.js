@@ -1024,19 +1024,21 @@ async function loadFFmpeg() {
 function getVideoTrimJob(inputName, startTime, duration, file) {
   const ext = getExtension(file.name);
   const outputName = `output${ext}`;
+  const inputArgs = [
+    '-ss', startTime.toString(),
+    '-i', inputName,
+    '-t', duration.toString(),
+  ];
+  const outputArgs = ['-avoid_negative_ts', 'make_zero', outputName];
   return {
     outputExt: ext,
     outputName,
     mimeType: file.type || 'video/mp4',
     statusLabel: 'Trimming...',
-    args: [
-      '-ss', startTime.toString(),
-      '-i', inputName,
-      '-t', duration.toString(),
-      '-c', 'copy',
-      '-avoid_negative_ts', 'make_zero',
-      outputName,
-    ],
+    args: [...inputArgs, '-c', 'copy', ...outputArgs],
+    // Some cameras (e.g. Sony XAVC S) record PCM audio, which the MP4 muxer
+    // cannot stream-copy; keep the video stream but re-encode audio to AAC.
+    fallbackArgs: [...inputArgs, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', ...outputArgs],
   };
 }
 
@@ -1186,7 +1188,11 @@ async function trimAndUploadVideo(workerUrl, trimFile, startTime, endTime, queue
     if (activeQueueIndex === queueIndex) {
       showStatus(trimJob.statusLabel, 0);
     }
-    await runFfmpeg(trimJob.args, 'ffmpeg failed while trimming the video.');
+    const copyExitCode = await ffmpeg.exec(trimJob.args);
+    if (copyExitCode !== 0) {
+      await deleteFfmpegFile(outputName);
+      await runFfmpeg(trimJob.fallbackArgs, 'ffmpeg failed while trimming the video.');
+    }
 
     const data = await ffmpeg.readFile(outputName);
     const blob = new Blob([data.buffer], { type: trimJob.mimeType });
