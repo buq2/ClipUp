@@ -24,12 +24,15 @@ let ffmpegProgressLabel = 'Trimming...';
 let videoQueue = [];
 let activeQueueIndex = -1;
 let backgroundUploads = 0;
+let activeTrims = 0;
+let imagesUploading = false;
 
 const MIN_TRIM_DURATION = 0.1;
 const TIMELINE_DRAG_THRESHOLD_PX = 4;
 
 // --- DOM ---
 const dropZone = document.getElementById('dropZone');
+const addMoreZone = document.getElementById('addMoreZone');
 const fileInput = document.getElementById('fileInput');
 const editor = document.getElementById('editor');
 const videoQueue$ = document.getElementById('videoQueue');
@@ -394,11 +397,12 @@ function updatePrimaryActionLabel() {
   if (sourceMode === 'images') {
     trimUploadBtn.textContent = imageFiles.length > 1 ? `Upload ${imageFiles.length} Images` : 'Upload Image';
     fullUploadBtn.classList.add('hidden');
+    trimUploadBtn.disabled = imagesUploading;
   } else {
     trimUploadBtn.textContent = 'Trim & Upload';
     fullUploadBtn.classList.remove('hidden');
+    trimUploadBtn.disabled = false;
   }
-  trimUploadBtn.disabled = false;
 }
 
 function setSourceMode(mode) {
@@ -803,19 +807,29 @@ updatePlayhead();
 
 // --- Drop zone ---
 dropZone.addEventListener('click', () => fileInput.click());
+addMoreZone.addEventListener('click', () => fileInput.click());
 
-dropZone.addEventListener('dragover', (e) => {
+// Drops are accepted anywhere on the page so new files can be added while
+// earlier ones are still trimming or uploading.
+function setDragHighlight(active) {
+  dropZone.classList.toggle('drag-over', active);
+  addMoreZone.classList.toggle('drag-over', active);
+}
+
+document.addEventListener('dragover', (e) => {
   e.preventDefault();
-  dropZone.classList.add('drag-over');
+  setDragHighlight(true);
 });
 
-dropZone.addEventListener('dragleave', () => {
-  dropZone.classList.remove('drag-over');
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) {
+    setDragHighlight(false);
+  }
 });
 
-dropZone.addEventListener('drop', (e) => {
+document.addEventListener('drop', (e) => {
   e.preventDefault();
-  dropZone.classList.remove('drag-over');
+  setDragHighlight(false);
   const files = Array.from(e.dataTransfer.files || []);
   if (files.length > 0) {
     handleSelectedFiles(files);
@@ -827,20 +841,38 @@ fileInput.addEventListener('change', () => {
   if (files.length > 0) {
     handleSelectedFiles(files);
   }
+  fileInput.value = '';
 });
+
+function hasActiveWork() {
+  return backgroundUploads > 0 || activeTrims > 0 || imagesUploading;
+}
 
 function handleSelectedFiles(files) {
   const kinds = files.map(getFileKind);
   const videos = files.filter((_, index) => kinds[index] === 'video');
   const images = files.filter((_, index) => kinds[index] === 'image');
+  const editorActive = !editor.classList.contains('hidden');
 
   if (videos.length > 0 && images.length === 0) {
-    loadVideos(videos);
+    if (editorActive && sourceMode === 'video') {
+      addVideos(videos);
+    } else if (editorActive && hasActiveWork()) {
+      alert('Uploads are still in progress. Wait for them to finish before switching to videos.');
+    } else {
+      loadVideos(videos);
+    }
     return;
   }
 
   if (images.length === files.length && images.length > 0) {
-    loadImages(images);
+    if (editorActive && sourceMode === 'images') {
+      addImages(images);
+    } else if (editorActive && hasActiveWork()) {
+      alert('Uploads are still in progress. Wait for them to finish before switching to images.');
+    } else {
+      loadImages(images);
+    }
     return;
   }
 
@@ -867,11 +899,15 @@ function preloadFfmpeg() {
   }
 }
 
+function makeQueueEntry(file) {
+  return { file, activeUploads: 0, doneCount: 0, error: '', trimStart: null, trimEnd: null, clipCount: 0, uploadedRanges: [] };
+}
+
 function loadVideos(files) {
   preloadFfmpeg();
   resetSelectionState();
   setSourceMode('video');
-  videoQueue = files.map((file) => ({ file, activeUploads: 0, doneCount: 0, error: '', trimStart: null, trimEnd: null, clipCount: 0, uploadedRanges: [] }));
+  videoQueue = files.map(makeQueueEntry);
   activeQueueIndex = -1;
 
   editor.classList.remove('hidden');
@@ -879,9 +915,27 @@ function loadVideos(files) {
   resetResultView();
   hideStatus();
 
-  videoQueue$.classList.toggle('hidden', files.length <= 1);
+  videoQueue$.classList.toggle('hidden', videoQueue.length <= 1);
   renderVideoQueue();
   selectQueueItem(0);
+}
+
+function addVideos(files) {
+  preloadFfmpeg();
+  const startIndex = videoQueue.length;
+  videoQueue.push(...files.map(makeQueueEntry));
+  videoQueue$.classList.toggle('hidden', videoQueue.length <= 1);
+  resetResultView();
+
+  // Jump to the first new file unless the user is still editing a pending one.
+  const active = videoQueue[activeQueueIndex];
+  if (!active || active.activeUploads > 0 || active.doneCount > 0 || active.uploadedRanges.length > 0 || active.error) {
+    hideStatus();
+    selectQueueItem(startIndex);
+  } else {
+    renderVideoQueue();
+  }
+  updatePrimaryActionLabel();
 }
 
 function saveCurrentTrimRange() {
@@ -971,6 +1025,18 @@ function loadImages(files) {
   dropZone.classList.add('hidden');
   resetResultView();
   hideStatus();
+}
+
+// Appending while an image batch is uploading is safe: uploadSelectedImages
+// iterates the live array, so new images join the ongoing batch.
+function addImages(files) {
+  files.forEach((file) => {
+    imageFiles.push(file);
+    imagePreviewUrls.push(URL.createObjectURL(file));
+  });
+  resetResultView();
+  renderImageSelection();
+  updatePrimaryActionLabel();
 }
 
 // --- Range state ---
@@ -1073,12 +1139,14 @@ trimUploadBtn.addEventListener('click', async () => {
   trimUploadBtn.disabled = true;
 
   if (sourceMode === 'images') {
+    imagesUploading = true;
     try {
       await uploadSelectedImages(workerUrl);
     } catch (err) {
       console.error(err);
       showStatus('Error: ' + err.message, 0);
     } finally {
+      imagesUploading = false;
       updatePrimaryActionLabel();
     }
     return;
@@ -1102,6 +1170,7 @@ trimUploadBtn.addEventListener('click', async () => {
   advanceToNextPending(queueIndex);
   updatePrimaryActionLabel();
 
+  activeTrims++;
   try {
     await trimAndUploadVideo(workerUrl, trimFile, trimStart, trimEnd, queueIndex);
   } catch (err) {
@@ -1114,6 +1183,8 @@ trimUploadBtn.addEventListener('click', async () => {
     if (activeQueueIndex === queueIndex) {
       showStatus('Error: ' + err.message, 0);
     }
+  } finally {
+    activeTrims--;
   }
 });
 

@@ -57,6 +57,30 @@ h1 {
   line-height: 1.6;
 }
 
+/* Add-more strip */
+.add-more-zone {
+  display: block;
+  width: 100%;
+  margin-bottom: 1rem;
+  padding: 0.6rem 1rem;
+  border: 2px dashed #444;
+  border-radius: 8px;
+  background: none;
+  color: #999;
+  font-size: 0.85rem;
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, color 0.2s;
+}
+
+.add-more-zone:hover,
+.add-more-zone.drag-over {
+  border-color: #5c7cfa;
+  background: rgba(92, 124, 250, 0.05);
+  color: #cdd6f4;
+}
+
 /* Video queue */
 .video-queue {
   margin-bottom: 1rem;
