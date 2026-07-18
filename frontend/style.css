@@ -19,6 +19,15 @@ body {
   width: 100%;
 }
 
+/* Enlarged view: more room for the video and finer timeline resolution */
+body.view-enlarged .container {
+  max-width: none;
+}
+
+body.view-enlarged video {
+  max-height: 75vh;
+}
+
 h1 {
   font-size: 2rem;
   color: #fff;

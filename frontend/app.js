@@ -58,6 +58,7 @@ const durationLabel = document.getElementById('durationLabel');
 const previewBtn = document.getElementById('previewTrim');
 const captureFrameBtn = document.getElementById('captureFrame');
 const photoModeBtn = document.getElementById('photoMode');
+const enlargeViewBtn = document.getElementById('enlargeView');
 const timelineHint = document.getElementById('timelineHint');
 const clipNameInput = document.getElementById('clipName');
 const trimUploadBtn = document.getElementById('trimUpload');
@@ -1099,6 +1100,24 @@ previewBtn.addEventListener('click', () => {
     }
   };
   video.addEventListener('timeupdate', checkEnd);
+});
+
+// --- Enlarge view ---
+// Widens the editor and raises the video/timeline size caps. A wider timeline
+// gives finer time resolution per pixel, which helps photo capture precision.
+// Timeline overlays (markers, ranges, playhead) are %-based, so they follow.
+let enlargedView = false;
+
+function setEnlargedView(enabled) {
+  enlargedView = enabled;
+  document.body.classList.toggle('view-enlarged', enabled);
+  enlargeViewBtn.textContent = `⛶ Enlarge view: ${enabled ? 'on' : 'off'}`;
+  enlargeViewBtn.classList.toggle('is-active', enabled);
+  enlargeViewBtn.setAttribute('aria-pressed', String(enabled));
+}
+
+enlargeViewBtn.addEventListener('click', () => {
+  setEnlargedView(!enlargedView);
 });
 
 // --- Photo capture ---
