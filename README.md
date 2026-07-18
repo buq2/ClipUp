@@ -8,6 +8,7 @@ Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the br
 2. Videos can be trimmed in the browser using the timeline controls
 3. ffmpeg.wasm trims videos with `-c copy` (lossless, fast — cuts at nearest keyframes)
 4. Selected files ask the Cloudflare Worker for a Google Drive upload session, then upload directly to a daily `YYYY-MM-DD` folder in Drive
+5. Photo capture mode grabs full-resolution frames from the video (via the "Capture frame" button at the playhead, or by clicking the timeline with "Photo capture mode" toggled on) and uploads them as JPGs to a `photos` subfolder inside the daily folder
 
 ## Setup
 
@@ -40,6 +41,8 @@ After deploying, note the Worker URL (e.g., `https://clipup-worker.your-account.
 If you set `UPLOAD_TOKEN`, the Worker will reject upload-session requests unless that shared secret is present in the request.
 
 Uploads are placed into a daily subfolder under `GOOGLE_DRIVE_FOLDER_ID`. The Worker creates the folder automatically on first upload of the day. By default the date is calculated in the `Europe/Helsinki` timezone; change `UPLOAD_DATE_TIMEZONE` in `worker/wrangler.toml` if needed.
+
+Captured photos go into a `photos` subfolder of the daily folder (`YYYY-MM-DD/photos/`), which the Worker also creates automatically. This requires a Worker deployed from this version or newer — an older Worker ignores the `subfolder` field and places captured photos in the daily folder root.
 
 ### 3. Frontend
 

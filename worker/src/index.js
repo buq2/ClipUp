@@ -11,12 +11,14 @@ const API_STATUS_PATH = '/api/upload/status';
 const LEGACY_API_PATH = '/';
 const DRIVE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 const DEFAULT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
+// Subfolders of the daily folder that clients may target. Keeps token holders
+// from creating arbitrary folder trees in Drive.
+const ALLOWED_UPLOAD_SUBFOLDERS = ['photos'];
 
-// Token cache is per-isolate; redeployment resets it.
+// Token/folder caches are per-isolate; redeployment resets them.
 let cachedToken = null;
 let tokenExpiry = 0;
-let cachedDailyFolderKey = '';
-let cachedDailyFolderId = '';
+const folderIdCache = new Map();
 
 export default {
   async fetch(request, env) {
@@ -68,9 +70,14 @@ export default {
         const fileName = sanitizeUploadFileName(payload?.filename);
         const mimeType = sanitizeMimeType(payload?.mimeType);
         const fileSize = parseUploadSize(payload?.size);
+        const subfolder = parseUploadSubfolder(payload?.subfolder);
 
         if (!fileName) {
           return jsonResponse({ error: 'A filename is required' }, 400, corsHeaders);
+        }
+
+        if (subfolder === null) {
+          return jsonResponse({ error: 'Invalid subfolder' }, 400, corsHeaders);
         }
 
         if (fileSize === null) {
@@ -83,7 +90,7 @@ export default {
 
         const accessToken = await getAccessToken(env);
         const rootFolderId = (env.GOOGLE_DRIVE_FOLDER_ID || '').trim();
-        const folderId = await resolveUploadFolderId(accessToken, env, rootFolderId);
+        const folderId = await resolveUploadFolderId(accessToken, env, rootFolderId, subfolder);
         const uploadUrl = await createDriveUploadSession(accessToken, fileName, mimeType, folderId, fileSize);
 
         return jsonResponse({
@@ -227,6 +234,17 @@ function parseUploadSize(value) {
   return parsed;
 }
 
+// Returns '' when no subfolder is requested, the normalized name when it is
+// allowed, and null when the value is not on the allowlist.
+function parseUploadSubfolder(value) {
+  if (value === undefined || value === null || value === '') {
+    return '';
+  }
+
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return ALLOWED_UPLOAD_SUBFOLDERS.includes(normalized) ? normalized : null;
+}
+
 // --- Google Auth via Service Account JWT ---
 
 function base64url(str) {
@@ -324,23 +342,45 @@ function getUploadDateParts(env, now = new Date()) {
   };
 }
 
-async function resolveUploadFolderId(accessToken, env, rootFolderId) {
+async function resolveUploadFolderId(accessToken, env, rootFolderId, subfolder = '') {
   if (!rootFolderId) {
     throw new Error('GOOGLE_DRIVE_FOLDER_ID is not configured');
   }
 
   const { timeZone, folderName } = getUploadDateParts(env);
-  const cacheKey = `${rootFolderId}:${timeZone}:${folderName}`;
+  const dailyFolderId = await findOrCreateChildFolder(
+    accessToken,
+    rootFolderId,
+    folderName,
+    `${rootFolderId}:${timeZone}:${folderName}`,
+  );
 
-  if (cachedDailyFolderKey === cacheKey && cachedDailyFolderId) {
-    return cachedDailyFolderId;
+  if (!subfolder) {
+    return dailyFolderId;
   }
 
-  const existingFolderId = await findChildFolderId(accessToken, rootFolderId, folderName);
-  const folderId = existingFolderId || await createChildFolder(accessToken, rootFolderId, folderName);
+  return findOrCreateChildFolder(
+    accessToken,
+    dailyFolderId,
+    subfolder,
+    `${rootFolderId}:${timeZone}:${folderName}:${subfolder}`,
+  );
+}
 
-  cachedDailyFolderKey = cacheKey;
-  cachedDailyFolderId = folderId;
+async function findOrCreateChildFolder(accessToken, parentFolderId, folderName, cacheKey) {
+  const cachedFolderId = folderIdCache.get(cacheKey);
+  if (cachedFolderId) {
+    return cachedFolderId;
+  }
+
+  const existingFolderId = await findChildFolderId(accessToken, parentFolderId, folderName);
+  const folderId = existingFolderId || await createChildFolder(accessToken, parentFolderId, folderName);
+
+  // Cap the cache so a long-lived isolate doesn't accumulate stale days.
+  if (folderIdCache.size > 32) {
+    folderIdCache.clear();
+  }
+  folderIdCache.set(cacheKey, folderId);
   return folderId;
 }
 

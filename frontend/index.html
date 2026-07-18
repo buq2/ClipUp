@@ -76,9 +76,11 @@
             <input type="range" id="rangeStart" min="0" max="100" step="0.1" value="0" hidden>
             <input type="range" id="rangeEnd" min="0" max="100" step="0.1" value="100" hidden>
           </div>
-          <p class="timeline-hint">Drag on the timeline to select a clip, then drag either handle to fine-tune it.</p>
+          <p id="timelineHint" class="timeline-hint">Drag on the timeline to select a clip, then drag either handle to fine-tune it.</p>
           <div class="trim-buttons">
             <button id="previewTrim" class="btn btn-sm">Preview trimmed section</button>
+            <button id="captureFrame" class="btn btn-sm">&#128247; Capture frame</button>
+            <button id="photoMode" class="btn btn-sm" aria-pressed="false">Photo capture mode: off</button>
           </div>
         </div>
       </div>

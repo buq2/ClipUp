@@ -25,7 +25,9 @@ let videoQueue = [];
 let activeQueueIndex = -1;
 let backgroundUploads = 0;
 let activeTrims = 0;
+let activeCaptures = 0;
 let imagesUploading = false;
+let photoCaptureMode = false;
 
 const MIN_TRIM_DURATION = 0.1;
 const TIMELINE_DRAG_THRESHOLD_PX = 4;
@@ -54,6 +56,9 @@ const startLabel = document.getElementById('startLabel');
 const endLabel = document.getElementById('endLabel');
 const durationLabel = document.getElementById('durationLabel');
 const previewBtn = document.getElementById('previewTrim');
+const captureFrameBtn = document.getElementById('captureFrame');
+const photoModeBtn = document.getElementById('photoMode');
+const timelineHint = document.getElementById('timelineHint');
 const clipNameInput = document.getElementById('clipName');
 const trimUploadBtn = document.getElementById('trimUpload');
 const fullUploadBtn = document.getElementById('fullUpload');
@@ -499,6 +504,8 @@ function resetSelectionState() {
 
   imageSummary.textContent = '';
   imageGrid.innerHTML = '';
+  setPhotoCaptureMode(false);
+  renderCaptureMarkers();
   setSourceMode('video');
 }
 
@@ -559,6 +566,22 @@ function renderUploadedRanges() {
     const widthPct = ((range.end - range.start) / duration) * 100;
     el.style.left = `${leftPct}%`;
     el.style.width = `${Math.max(0, widthPct)}%`;
+    trimTimeline.appendChild(el);
+  });
+}
+
+function renderCaptureMarkers() {
+  trimTimeline.querySelectorAll('.capture-marker').forEach((el) => el.remove());
+  const entry = videoQueue[activeQueueIndex];
+  if (!entry) return;
+
+  const duration = getTimelineDuration();
+  if (duration <= 0) return;
+
+  entry.captureTimes.forEach((time) => {
+    const el = document.createElement('div');
+    el.className = 'capture-marker';
+    el.style.left = `${(time / duration) * 100}%`;
     trimTimeline.appendChild(el);
   });
 }
@@ -758,6 +781,18 @@ function startTimelineInteraction(mode, event) {
 }
 
 function handleTimelinePointerDown(event) {
+  if (photoCaptureMode) {
+    if ((event.pointerType === 'mouse' && event.button !== 0) || getTimelineDuration() <= 0) {
+      return;
+    }
+
+    event.preventDefault();
+    const time = getTimelineTimeFromClientX(event.clientX);
+    seekVideo(time);
+    capturePhotoAtTime(time);
+    return;
+  }
+
   if (event.target === rangeStartHandle || event.target === rangeEndHandle) {
     return;
   }
@@ -845,7 +880,7 @@ fileInput.addEventListener('change', () => {
 });
 
 function hasActiveWork() {
-  return backgroundUploads > 0 || activeTrims > 0 || imagesUploading;
+  return backgroundUploads > 0 || activeTrims > 0 || activeCaptures > 0 || imagesUploading;
 }
 
 function handleSelectedFiles(files) {
@@ -900,7 +935,7 @@ function preloadFfmpeg() {
 }
 
 function makeQueueEntry(file) {
-  return { file, activeUploads: 0, doneCount: 0, error: '', trimStart: null, trimEnd: null, clipCount: 0, uploadedRanges: [] };
+  return { file, activeUploads: 0, doneCount: 0, photoDoneCount: 0, error: '', trimStart: null, trimEnd: null, clipCount: 0, photoCount: 0, uploadedRanges: [], captureTimes: [] };
 }
 
 function loadVideos(files) {
@@ -976,6 +1011,7 @@ function selectQueueItem(index) {
     updateRangeHighlight();
     updatePlayhead();
     renderUploadedRanges();
+    renderCaptureMarkers();
   }, { once: true });
 
   renderVideoQueue();
@@ -999,6 +1035,9 @@ function renderVideoQueue() {
     }
     if (entry.doneCount > 0) {
       li.appendChild(makeBadge('done', entry.doneCount === 1 ? 'Done' : `${entry.doneCount} clips`));
+    }
+    if (entry.photoDoneCount > 0) {
+      li.appendChild(makeBadge('photo', entry.photoDoneCount === 1 ? '1 photo' : `${entry.photoDoneCount} photos`));
     }
     if (entry.error) {
       li.appendChild(makeBadge('error', 'Error'));
@@ -1061,6 +1100,135 @@ previewBtn.addEventListener('click', () => {
   };
   video.addEventListener('timeupdate', checkEnd);
 });
+
+// --- Photo capture ---
+// Frames are grabbed with an off-screen video element so rapid captures don't
+// fight each other or the visible player's playback state.
+const CAPTURE_TIMEOUT_MS = 30000;
+const defaultTimelineHint = timelineHint.textContent;
+
+function setPhotoCaptureMode(enabled) {
+  photoCaptureMode = enabled;
+  photoModeBtn.textContent = `Photo capture mode: ${enabled ? 'on' : 'off'}`;
+  photoModeBtn.classList.toggle('is-active', enabled);
+  photoModeBtn.setAttribute('aria-pressed', String(enabled));
+  trimTimeline.classList.toggle('capture-mode', enabled);
+  timelineHint.textContent = enabled
+    ? 'Click the timeline to capture that frame as a photo. Toggle the mode off to get back to trimming.'
+    : defaultTimelineHint;
+}
+
+photoModeBtn.addEventListener('click', () => {
+  setPhotoCaptureMode(!photoCaptureMode);
+});
+
+captureFrameBtn.addEventListener('click', () => {
+  capturePhotoAtTime(video.currentTime || 0);
+});
+
+function waitForVideoEvent(videoEl, eventName, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      videoEl.removeEventListener(eventName, onSuccess);
+      videoEl.removeEventListener('error', onError);
+      clearTimeout(timer);
+      fn(value);
+    };
+    const onSuccess = () => settle(resolve);
+    const onError = () => settle(reject, new Error(`Video failed to load (${eventName})`));
+    const timer = setTimeout(
+      () => settle(reject, new Error(`Timed out waiting for video ${eventName}`)),
+      timeoutMs,
+    );
+    videoEl.addEventListener(eventName, onSuccess, { once: true });
+    videoEl.addEventListener('error', onError, { once: true });
+  });
+}
+
+async function captureVideoFrameBlob(file, timeSec) {
+  const url = URL.createObjectURL(file);
+  const captureVideo = document.createElement('video');
+  captureVideo.muted = true;
+  captureVideo.preload = 'auto';
+  captureVideo.playsInline = true;
+
+  try {
+    captureVideo.src = url;
+    await waitForVideoEvent(captureVideo, 'loadedmetadata', CAPTURE_TIMEOUT_MS);
+
+    const duration = Number.isFinite(captureVideo.duration) ? captureVideo.duration : 0;
+    captureVideo.currentTime = Math.max(0, duration > 0 ? Math.min(timeSec, duration - 1e-3) : timeSec);
+    await waitForVideoEvent(captureVideo, 'seeked', CAPTURE_TIMEOUT_MS);
+
+    const width = captureVideo.videoWidth;
+    const height = captureVideo.videoHeight;
+    if (width <= 0 || height <= 0) {
+      throw new Error('Video has no decodable dimensions');
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(captureVideo, 0, 0, width, height);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!blob) {
+      throw new Error('Failed to encode captured frame as JPEG');
+    }
+    return blob;
+  } finally {
+    captureVideo.removeAttribute('src');
+    captureVideo.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function capturePhotoAtTime(timeSec) {
+  const workerUrl = getUploadUrl();
+  if (!workerUrl) {
+    alert('Please set the upload endpoint in the Configuration section first.');
+    return;
+  }
+
+  const queueIndex = activeQueueIndex;
+  const entry = videoQueue[queueIndex];
+  if (sourceMode !== 'video' || !entry) return;
+
+  // Reserve the photo number before any awaits so overlapping captures don't
+  // collide on the same filename. Failed captures leave a gap, which is fine.
+  entry.photoCount++;
+  const baseName = entry.file.name.replace(/\.[^.]+$/, '');
+  const photoName = buildUploadFilename(
+    `${baseName}_photo_${String(entry.photoCount).padStart(3, '0')}.jpg`,
+    clipNameInput.value.trim(),
+  );
+
+  // Show the timeline marker immediately - feedback before any async work.
+  entry.captureTimes.push(timeSec);
+  renderCaptureMarkers();
+  showStatus(`Capturing ${photoName}...`, 0);
+
+  activeCaptures++;
+  try {
+    const blob = await captureVideoFrameBlob(entry.file, timeSec);
+    startBackgroundUpload(workerUrl, blob, photoName, queueIndex, { subfolder: 'photos', isPhoto: true });
+  } catch (err) {
+    console.error('Photo capture failed:', err);
+    const markerIndex = entry.captureTimes.lastIndexOf(timeSec);
+    if (markerIndex >= 0) entry.captureTimes.splice(markerIndex, 1);
+    renderCaptureMarkers();
+    entry.error = err.message;
+    renderVideoQueue();
+    if (activeQueueIndex === queueIndex) {
+      showStatus('Error: ' + err.message, 0);
+    }
+  } finally {
+    activeCaptures--;
+  }
+}
 
 // --- Upload another ---
 uploadAnotherBtn.addEventListener('click', () => {
@@ -1288,7 +1456,9 @@ async function trimAndUploadVideo(workerUrl, trimFile, startTime, endTime, queue
   }
 }
 
-function startBackgroundUpload(workerUrl, blob, clipName, queueIndex) {
+function startBackgroundUpload(workerUrl, blob, clipName, queueIndex, options = {}) {
+  const { subfolder = '', isPhoto = false } = options;
+
   if (queueIndex >= 0 && queueIndex < videoQueue.length) {
     videoQueue[queueIndex].activeUploads++;
     videoQueue[queueIndex].error = '';
@@ -1306,10 +1476,15 @@ function startBackgroundUpload(workerUrl, blob, clipName, queueIndex) {
     (pct) => {
       showStatus(`Uploading ${clipName}... ${pct}%`, pct);
     },
+    subfolder,
   ).then(() => {
     if (queueIndex >= 0 && queueIndex < videoQueue.length) {
       videoQueue[queueIndex].activeUploads--;
-      videoQueue[queueIndex].doneCount++;
+      if (isPhoto) {
+        videoQueue[queueIndex].photoDoneCount++;
+      } else {
+        videoQueue[queueIndex].doneCount++;
+      }
       renderVideoQueue();
       updatePrimaryActionLabel();
     }
@@ -1344,16 +1519,27 @@ function advanceToNextPending(justFinishedIndex) {
   }
 }
 
+function describeUploadCounts(clips, photos) {
+  const parts = [];
+  if (clips > 0) parts.push(`${clips} clip${clips === 1 ? '' : 's'}`);
+  if (photos > 0) parts.push(`${photos} photo${photos === 1 ? '' : 's'}`);
+  return parts.join(' + ');
+}
+
 function checkAllUploadsComplete() {
   if (backgroundUploads > 0) return;
 
-  const totalDone = videoQueue.reduce((sum, e) => sum + e.doneCount, 0);
+  const totalClips = videoQueue.reduce((sum, e) => sum + e.doneCount, 0);
+  const totalPhotos = videoQueue.reduce((sum, e) => sum + e.photoDoneCount, 0);
+  const totalDone = totalClips + totalPhotos;
   const errors = videoQueue.filter((e) => e.error);
 
   if (totalDone === 0 && errors.length === 0) return;
 
   if (videoQueue.length <= 1 && totalDone > 0 && errors.length === 0) {
-    const label = totalDone === 1 ? 'Upload complete!' : `${totalDone} clips uploaded!`;
+    const label = totalDone === 1 && totalPhotos === 0
+      ? 'Upload complete!'
+      : `${describeUploadCounts(totalClips, totalPhotos)} uploaded!`;
     showUploadResult(label, [{ name: videoQueue[0].file.name }]);
     return;
   }
@@ -1365,12 +1551,12 @@ function checkAllUploadsComplete() {
 
   // Multi-file: show combined results
   const uploads = videoQueue
-    .filter((e) => e.doneCount > 0)
-    .map((e) => ({ name: `${e.file.name} (${e.doneCount} clip${e.doneCount === 1 ? '' : 's'})` }));
+    .filter((e) => e.doneCount > 0 || e.photoDoneCount > 0)
+    .map((e) => ({ name: `${e.file.name} (${describeUploadCounts(e.doneCount, e.photoDoneCount)})` }));
   if (uploads.length > 0) {
     const title = errors.length > 0
-      ? `${totalDone} uploaded, ${errors.length} failed`
-      : `${totalDone} clip${totalDone === 1 ? '' : 's'} uploaded!`;
+      ? `${describeUploadCounts(totalClips, totalPhotos)} uploaded, ${errors.length} failed`
+      : `${describeUploadCounts(totalClips, totalPhotos)} uploaded!`;
     showUploadResult(title, uploads);
   } else if (errors.length > 0) {
     showStatus('Error: ' + errors[0].error, 0);
@@ -1410,8 +1596,8 @@ async function uploadSelectedImages(workerUrl) {
   );
 }
 
-function uploadToWorker(workerUrl, blob, filename, uploadToken, onProgress) {
-  return requestUploadSession(workerUrl, blob, filename, uploadToken)
+function uploadToWorker(workerUrl, blob, filename, uploadToken, onProgress, subfolder = '') {
+  return requestUploadSession(workerUrl, blob, filename, uploadToken, subfolder)
     .then((uploadUrl) => uploadToDriveSession(uploadUrl, blob, filename, onProgress)
       .catch((err) => {
         // Direct upload to Google Drive succeeds but the browser cannot read the
@@ -1423,7 +1609,7 @@ function uploadToWorker(workerUrl, blob, filename, uploadToken, onProgress) {
       }));
 }
 
-async function requestUploadSession(workerUrl, blob, filename, uploadToken) {
+async function requestUploadSession(workerUrl, blob, filename, uploadToken, subfolder = '') {
   const response = await fetch(workerUrl, {
     method: 'POST',
     headers: {
@@ -1434,6 +1620,7 @@ async function requestUploadSession(workerUrl, blob, filename, uploadToken) {
       mimeType: blob.type || 'application/octet-stream',
       size: blob.size,
       token: uploadToken || '',
+      ...(subfolder ? { subfolder } : {}),
     }),
   });
 

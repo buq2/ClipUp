@@ -150,6 +150,11 @@ h1 {
   color: #f85149;
 }
 
+.video-queue__item-badge--photo {
+  background: rgba(255, 196, 0, 0.22);
+  color: #ffd75e;
+}
+
 /* Editor */
 .editor {
   margin-top: 1.5rem;
@@ -365,6 +370,43 @@ video {
   z-index: 0;
 }
 
+/* Photo capture mode */
+.trim-timeline.capture-mode {
+  border-color: rgba(255, 196, 0, 0.45);
+}
+
+.trim-timeline.capture-mode .range-highlight {
+  opacity: 0.3;
+}
+
+.trim-timeline.capture-mode .trim-handle {
+  display: none;
+}
+
+.capture-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #ffd75e;
+  box-shadow: 0 0 6px rgba(255, 215, 94, 0.5);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.capture-marker::before {
+  content: '';
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffd75e;
+  transform: translateX(-50%);
+}
+
 .playhead {
   position: absolute;
   top: 0;
@@ -472,6 +514,16 @@ video {
 .btn-sm {
   font-size: 0.8rem;
   padding: 0.4rem 0.75rem;
+}
+
+.btn.is-active {
+  background: #5c7cfa;
+  border-color: #5c7cfa;
+  color: #fff;
+}
+
+.btn.is-active:hover {
+  background: #4a6cf0;
 }
 
 /* Status / Progress */
