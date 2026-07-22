@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ffmpeg -hide_banner -ss 2 -i /home/buq2/Dropbox/laskuvarjo/2026/2026-07-13_santis/tdm1/simo/C0053.MP4 -t 3 -c copy -avoid_negative_ts make_zero out.MP4 -y)",
+      "Bash",
+      "Read(//home/buq2/src/skydive-video/web_client/src/utils/**)",
+      "Bash(node --check /home/buq2/src/clipup/frontend/app.js)"
+    ]
+  }
+}

@@ -49,7 +49,12 @@
       </div>
 
       <div id="videoEditor">
-        <video id="videoPlayer" controls></video>
+        <div class="video-stage">
+          <video id="videoPlayer" controls></video>
+          <div id="videoScrubOverlay" class="video-scrub-overlay hidden">
+            <span class="video-scrub-overlay__hint">Drag to step through frames &bull; click or press C to capture</span>
+          </div>
+        </div>
 
         <div class="trim-controls">
           <div class="time-labels">
@@ -79,7 +84,7 @@
           <p id="timelineHint" class="timeline-hint">Drag on the timeline to select a clip, then drag either handle to fine-tune it.</p>
           <div class="trim-buttons">
             <button id="previewTrim" class="btn btn-sm">Preview trimmed section</button>
-            <button id="captureFrame" class="btn btn-sm">&#128247; Capture frame</button>
+            <button id="captureFrame" class="btn btn-sm" title="Capture the current frame (shortcut: C)">&#128247; Capture frame</button>
             <button id="photoMode" class="btn btn-sm" aria-pressed="false">Photo capture mode: off</button>
             <button id="enlargeView" class="btn btn-sm" aria-pressed="false">&#9974; Enlarge view: off</button>
           </div>

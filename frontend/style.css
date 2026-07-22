@@ -263,6 +263,46 @@ video {
   max-height: 400px;
 }
 
+/* Scrub overlay shown over the video in photo capture mode */
+.video-stage {
+  position: relative;
+}
+
+.video-scrub-overlay {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 196, 0, 0.45);
+  border-radius: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.video-scrub-overlay.is-scrubbing {
+  cursor: grabbing;
+}
+
+.video-scrub-overlay__hint {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  max-width: calc(100% - 1rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.video-scrub-overlay.is-scrubbing .video-scrub-overlay__hint {
+  opacity: 0;
+}
+
 /* Trim controls */
 .trim-controls {
   margin-top: 1rem;

@@ -32,6 +32,9 @@ let localMode = false;
 
 const MIN_TRIM_DURATION = 0.1;
 const TIMELINE_DRAG_THRESHOLD_PX = 4;
+const SCRUB_PX_PER_FRAME = 3;
+const SCRUB_FINE_GAIN = 0.25;
+const DEFAULT_FRAME_DURATION = 1 / 30;
 
 // --- DOM ---
 const dropZone = document.getElementById('dropZone');
@@ -43,6 +46,7 @@ const videoQueueList = document.getElementById('videoQueueList');
 const videoEditor = document.getElementById('videoEditor');
 const imageEditor = document.getElementById('imageEditor');
 const video = document.getElementById('videoPlayer');
+const videoScrubOverlay = document.getElementById('videoScrubOverlay');
 const imageSummary = document.getElementById('imageSummary');
 const imageGrid = document.getElementById('imageGrid');
 const trimTimeline = document.getElementById('trimTimeline');
@@ -350,6 +354,10 @@ async function getFfmpegAssets() {
 }
 
 function clearVideoSource() {
+  stopVideoScrubInteraction();
+  pendingScrubTime = null;
+  scrubSeekInFlight = false;
+  resetFrameDurationSampling();
   video.pause();
   video.removeAttribute('src');
   video.load();
@@ -1165,14 +1173,174 @@ function saveBlobLocally(blob, filename) {
 const CAPTURE_TIMEOUT_MS = 30000;
 const defaultTimelineHint = timelineHint.textContent;
 
+// --- Video-surface scrubbing (photo capture mode) ---
+// Dragging on the video jogs the playhead a fixed number of pixels per frame,
+// so precision is independent of clip length (the timeline maps its width to
+// the full duration, which is too coarse for frame picking). Shift slows the
+// jog further, and a click without a drag captures the current frame.
+
+let videoScrubInteraction = null;
+let pendingScrubTime = null;
+let scrubSeekInFlight = false;
+
+// Browsers expose no frame-rate API, so the frame duration is estimated from
+// presented-frame timestamps. The smallest plausible delta between presented
+// frames converges on the true duration; until samples arrive, assume 30 fps.
+let sampledFrameDuration = Infinity;
+let lastFrameMediaTime = -1;
+
+function getFrameDuration() {
+  return Number.isFinite(sampledFrameDuration) ? sampledFrameDuration : DEFAULT_FRAME_DURATION;
+}
+
+function resetFrameDurationSampling() {
+  sampledFrameDuration = Infinity;
+  lastFrameMediaTime = -1;
+}
+
+if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+  const sampleVideoFrame = (_now, metadata) => {
+    // Only sample during playback: frames presented by scrub seeks can be
+    // several frames apart, which would inflate the estimate.
+    if (video.paused) {
+      lastFrameMediaTime = -1;
+    } else {
+      if (lastFrameMediaTime >= 0) {
+        const delta = metadata.mediaTime - lastFrameMediaTime;
+        if (delta > 0.003 && delta < 0.25 && delta < sampledFrameDuration) {
+          sampledFrameDuration = delta;
+        }
+      }
+      lastFrameMediaTime = metadata.mediaTime;
+    }
+    video.requestVideoFrameCallback(sampleVideoFrame);
+  };
+  video.requestVideoFrameCallback(sampleVideoFrame);
+}
+
+// Seeks issued faster than the decoder can present frames are coalesced: at
+// most one seek is in flight and the newest target replaces any queued one.
+function requestScrubSeek(time) {
+  pendingScrubTime = clamp(time, 0, getTimelineDuration());
+  if (!scrubSeekInFlight) {
+    flushScrubSeek();
+  }
+}
+
+function flushScrubSeek() {
+  if (pendingScrubTime === null) {
+    scrubSeekInFlight = false;
+    return;
+  }
+
+  const time = pendingScrubTime;
+  pendingScrubTime = null;
+  if (Math.abs(time - video.currentTime) < 1e-6) {
+    scrubSeekInFlight = false;
+    return;
+  }
+
+  scrubSeekInFlight = true;
+  video.currentTime = time;
+}
+
+video.addEventListener('seeked', () => {
+  if (scrubSeekInFlight) {
+    flushScrubSeek();
+  }
+});
+
+function stopVideoScrubInteraction(pointerId) {
+  if (!videoScrubInteraction || (pointerId !== undefined && pointerId !== videoScrubInteraction.pointerId)) {
+    return;
+  }
+
+  videoScrubInteraction = null;
+  videoScrubOverlay.classList.remove('is-scrubbing');
+  window.removeEventListener('pointermove', handleScrubPointerMove);
+  window.removeEventListener('pointerup', handleScrubPointerUp);
+  window.removeEventListener('pointercancel', handleScrubPointerCancel);
+}
+
+function handleScrubPointerMove(event) {
+  if (!videoScrubInteraction || event.pointerId !== videoScrubInteraction.pointerId) {
+    return;
+  }
+
+  event.preventDefault();
+
+  if (!videoScrubInteraction.hasMoved) {
+    if (Math.abs(event.clientX - videoScrubInteraction.startX) < TIMELINE_DRAG_THRESHOLD_PX) {
+      return;
+    }
+    videoScrubInteraction.hasMoved = true;
+    videoScrubInteraction.lastX = event.clientX;
+    return;
+  }
+
+  const dx = event.clientX - videoScrubInteraction.lastX;
+  videoScrubInteraction.lastX = event.clientX;
+  const gain = event.shiftKey ? SCRUB_FINE_GAIN : 1;
+  const nextTime = videoScrubInteraction.targetTime + dx * (getFrameDuration() / SCRUB_PX_PER_FRAME) * gain;
+  videoScrubInteraction.targetTime = clamp(nextTime, 0, getTimelineDuration());
+  requestScrubSeek(videoScrubInteraction.targetTime);
+}
+
+function handleScrubPointerUp(event) {
+  if (!videoScrubInteraction || event.pointerId !== videoScrubInteraction.pointerId) {
+    return;
+  }
+
+  const wasClick = !videoScrubInteraction.hasMoved;
+  stopVideoScrubInteraction(event.pointerId);
+  if (wasClick) {
+    capturePhotoAtTime(video.currentTime || 0);
+  }
+}
+
+function handleScrubPointerCancel(event) {
+  stopVideoScrubInteraction(event.pointerId);
+}
+
+function handleScrubPointerDown(event) {
+  if ((event.pointerType === 'mouse' && event.button !== 0) || getTimelineDuration() <= 0) {
+    return;
+  }
+
+  event.preventDefault();
+  video.pause();
+
+  videoScrubInteraction = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    lastX: event.clientX,
+    targetTime: video.currentTime || 0,
+    hasMoved: false,
+  };
+
+  videoScrubOverlay.classList.add('is-scrubbing');
+  window.addEventListener('pointermove', handleScrubPointerMove);
+  window.addEventListener('pointerup', handleScrubPointerUp);
+  window.addEventListener('pointercancel', handleScrubPointerCancel);
+}
+
+videoScrubOverlay.addEventListener('pointerdown', handleScrubPointerDown);
+
 function setPhotoCaptureMode(enabled) {
   photoCaptureMode = enabled;
   photoModeBtn.textContent = `Photo capture mode: ${enabled ? 'on' : 'off'}`;
   photoModeBtn.classList.toggle('is-active', enabled);
   photoModeBtn.setAttribute('aria-pressed', String(enabled));
   trimTimeline.classList.toggle('capture-mode', enabled);
+  videoScrubOverlay.classList.toggle('hidden', !enabled);
+  // Native controls are unreachable under the overlay anyway; dropping them
+  // also removes Chrome's gray buffering scrim that flashes on every seek.
+  video.controls = !enabled;
+  if (!enabled) {
+    stopVideoScrubInteraction();
+  }
   timelineHint.textContent = enabled
-    ? 'Click the timeline to capture that frame as a photo. Toggle the mode off to get back to trimming.'
+    ? 'Click the timeline to capture that frame, or drag on the video to step through frames (Shift = finer). Click the video or press C to capture. Toggle the mode off to get back to trimming.'
     : defaultTimelineHint;
 }
 
@@ -1181,6 +1349,24 @@ photoModeBtn.addEventListener('click', () => {
 });
 
 captureFrameBtn.addEventListener('click', () => {
+  capturePhotoAtTime(video.currentTime || 0);
+});
+
+// Keyboard shortcut: C captures the current frame. Works in any mode while a
+// video is loaded, but not while typing in a field.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'c' && event.key !== 'C') return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+
+  const target = event.target;
+  if (target instanceof HTMLElement
+    && (target.isContentEditable || /^(input|textarea|select)$/i.test(target.tagName))) {
+    return;
+  }
+
+  if (sourceMode !== 'video' || editor.classList.contains('hidden')) return;
+
+  event.preventDefault();
   capturePhotoAtTime(video.currentTime || 0);
 });
 
