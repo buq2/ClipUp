@@ -28,6 +28,7 @@ let activeTrims = 0;
 let activeCaptures = 0;
 let imagesUploading = false;
 let photoCaptureMode = false;
+let localMode = false;
 
 const MIN_TRIM_DURATION = 0.1;
 const TIMELINE_DRAG_THRESHOLD_PX = 4;
@@ -63,6 +64,7 @@ const timelineHint = document.getElementById('timelineHint');
 const clipNameInput = document.getElementById('clipName');
 const trimUploadBtn = document.getElementById('trimUpload');
 const fullUploadBtn = document.getElementById('fullUpload');
+const localModeBtn = document.getElementById('localModeToggle');
 const status = document.getElementById('status');
 const statusText = document.getElementById('statusText');
 const progressFill = document.getElementById('progressFill');
@@ -82,6 +84,7 @@ const shareableLinkInfo = document.getElementById('shareableLinkInfo');
 // Config format: { "worker": "https://...", "token": "shared-secret" }.
 const WORKER_URL_KEY = 'clipup_worker_url';
 const UPLOAD_TOKEN_KEY = 'clipup_upload_token';
+const LOCAL_MODE_KEY = 'clipup_local_mode';
 const DEFAULT_UPLOAD_PATH = '/api/upload';
 const REMOTE_FFMPEG_BASE_URL = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
 const hashConfig = window.location.hash.slice(1);
@@ -401,11 +404,13 @@ function showUploadResult(title, uploads) {
 
 function updatePrimaryActionLabel() {
   if (sourceMode === 'images') {
-    trimUploadBtn.textContent = imageFiles.length > 1 ? `Upload ${imageFiles.length} Images` : 'Upload Image';
+    const verb = localMode ? 'Download' : 'Upload';
+    trimUploadBtn.textContent = imageFiles.length > 1 ? `${verb} ${imageFiles.length} Images` : `${verb} Image`;
     fullUploadBtn.classList.add('hidden');
     trimUploadBtn.disabled = imagesUploading;
   } else {
-    trimUploadBtn.textContent = 'Trim & Upload';
+    trimUploadBtn.textContent = localMode ? 'Trim & Download' : 'Trim & Upload';
+    fullUploadBtn.textContent = localMode ? 'Download Full Video' : 'Upload Full Video';
     fullUploadBtn.classList.remove('hidden');
     trimUploadBtn.disabled = false;
   }
@@ -1120,6 +1125,40 @@ enlargeViewBtn.addEventListener('click', () => {
   setEnlargedView(!enlargedView);
 });
 
+// --- Local mode ---
+// When enabled, trimmed clips, captured photos and selected images are
+// downloaded by the browser instead of being uploaded to the Worker/Drive.
+function setLocalMode(enabled) {
+  localMode = enabled;
+  localModeBtn.textContent = `💾 Local mode: ${enabled ? 'on' : 'off'}`;
+  localModeBtn.classList.toggle('is-active', enabled);
+  localModeBtn.setAttribute('aria-pressed', String(enabled));
+  if (enabled) {
+    localStorage.setItem(LOCAL_MODE_KEY, '1');
+  } else {
+    localStorage.removeItem(LOCAL_MODE_KEY);
+  }
+  updatePrimaryActionLabel();
+}
+
+localModeBtn.addEventListener('click', () => {
+  setLocalMode(!localMode);
+});
+
+setLocalMode(localStorage.getItem(LOCAL_MODE_KEY) === '1');
+
+function saveBlobLocally(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Revoke later so the browser has time to start reading the blob.
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 // --- Photo capture ---
 // Frames are grabbed with an off-screen video element so rapid captures don't
 // fight each other or the visible player's playback state.
@@ -1207,7 +1246,7 @@ async function captureVideoFrameBlob(file, timeSec) {
 
 async function capturePhotoAtTime(timeSec) {
   const workerUrl = getUploadUrl();
-  if (!workerUrl) {
+  if (!localMode && !workerUrl) {
     alert('Please set the upload endpoint in the Configuration section first.');
     return;
   }
@@ -1315,7 +1354,7 @@ async function runFfmpeg(args, failureMessage) {
 // --- Trim & Upload ---
 trimUploadBtn.addEventListener('click', async () => {
   const workerUrl = getUploadUrl();
-  if (!workerUrl) {
+  if (!localMode && !workerUrl) {
     alert('Please set the upload endpoint in the Configuration section first.');
     return;
   }
@@ -1328,7 +1367,11 @@ trimUploadBtn.addEventListener('click', async () => {
   if (sourceMode === 'images') {
     imagesUploading = true;
     try {
-      await uploadSelectedImages(workerUrl);
+      if (localMode) {
+        await downloadSelectedImages();
+      } else {
+        await uploadSelectedImages(workerUrl);
+      }
     } catch (err) {
       console.error(err);
       showStatus('Error: ' + err.message, 0);
@@ -1377,7 +1420,7 @@ trimUploadBtn.addEventListener('click', async () => {
 
 fullUploadBtn.addEventListener('click', async () => {
   const workerUrl = getUploadUrl();
-  if (!workerUrl) {
+  if (!localMode && !workerUrl) {
     alert('Please set the upload endpoint in the Configuration section first.');
     return;
   }
@@ -1417,7 +1460,9 @@ async function trimAndUploadVideo(workerUrl, trimFile, startTime, endTime, queue
   } catch (err) {
     console.error('Failed to load ffmpeg:', err);
     const fallback = confirm(
-      'Video trimmer failed to load on this device. Upload the full video without trimming?'
+      localMode
+        ? 'Video trimmer failed to load on this device. Save the full video without trimming?'
+        : 'Video trimmer failed to load on this device. Upload the full video without trimming?'
     );
     if (fallback) {
       await uploadWithoutTrimming(workerUrl, trimFile, queueIndex);
@@ -1477,6 +1522,9 @@ async function trimAndUploadVideo(workerUrl, trimFile, startTime, endTime, queue
 
 function startBackgroundUpload(workerUrl, blob, clipName, queueIndex, options = {}) {
   const { subfolder = '', isPhoto = false } = options;
+  // Capture the mode now so toggling it mid-trim doesn't change where this
+  // particular result goes.
+  const saveLocally = localMode;
 
   if (queueIndex >= 0 && queueIndex < videoQueue.length) {
     videoQueue[queueIndex].activeUploads++;
@@ -1485,18 +1533,22 @@ function startBackgroundUpload(workerUrl, blob, clipName, queueIndex, options = 
   }
 
   backgroundUploads++;
-  showStatus(`Uploading ${clipName}...`, 0);
+  showStatus(saveLocally ? `Saving ${clipName}...` : `Uploading ${clipName}...`, 0);
 
-  uploadToWorker(
-    workerUrl,
-    blob,
-    clipName,
-    getUploadToken(),
-    (pct) => {
-      showStatus(`Uploading ${clipName}... ${pct}%`, pct);
-    },
-    subfolder,
-  ).then(() => {
+  const delivery = saveLocally
+    ? Promise.resolve().then(() => saveBlobLocally(blob, clipName))
+    : uploadToWorker(
+      workerUrl,
+      blob,
+      clipName,
+      getUploadToken(),
+      (pct) => {
+        showStatus(`Uploading ${clipName}... ${pct}%`, pct);
+      },
+      subfolder,
+    );
+
+  delivery.then(() => {
     if (queueIndex >= 0 && queueIndex < videoQueue.length) {
       videoQueue[queueIndex].activeUploads--;
       if (isPhoto) {
@@ -1555,10 +1607,12 @@ function checkAllUploadsComplete() {
 
   if (totalDone === 0 && errors.length === 0) return;
 
+  const doneVerb = localMode ? 'saved' : 'uploaded';
+
   if (videoQueue.length <= 1 && totalDone > 0 && errors.length === 0) {
     const label = totalDone === 1 && totalPhotos === 0
-      ? 'Upload complete!'
-      : `${describeUploadCounts(totalClips, totalPhotos)} uploaded!`;
+      ? (localMode ? 'Saved locally!' : 'Upload complete!')
+      : `${describeUploadCounts(totalClips, totalPhotos)} ${doneVerb}!`;
     showUploadResult(label, [{ name: videoQueue[0].file.name }]);
     return;
   }
@@ -1574,12 +1628,33 @@ function checkAllUploadsComplete() {
     .map((e) => ({ name: `${e.file.name} (${describeUploadCounts(e.doneCount, e.photoDoneCount)})` }));
   if (uploads.length > 0) {
     const title = errors.length > 0
-      ? `${describeUploadCounts(totalClips, totalPhotos)} uploaded, ${errors.length} failed`
-      : `${describeUploadCounts(totalClips, totalPhotos)} uploaded!`;
+      ? `${describeUploadCounts(totalClips, totalPhotos)} ${doneVerb}, ${errors.length} failed`
+      : `${describeUploadCounts(totalClips, totalPhotos)} ${doneVerb}!`;
     showUploadResult(title, uploads);
   } else if (errors.length > 0) {
     showStatus('Error: ' + errors[0].error, 0);
   }
+}
+
+async function downloadSelectedImages() {
+  const label = clipNameInput.value.trim();
+  const filenames = [];
+
+  for (const [index, file] of imageFiles.entries()) {
+    const filename = buildUploadFilename(file.name, label);
+    filenames.push(filename);
+    showStatus(`Saving image ${index + 1} of ${imageFiles.length}...`, Math.round(((index + 1) / imageFiles.length) * 100));
+    saveBlobLocally(file, filename);
+    // Space out programmatic downloads so the browser doesn't drop them.
+    if (index < imageFiles.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+
+  showUploadResult(
+    `${filenames.length} image${filenames.length === 1 ? '' : 's'} saved locally!`,
+    filenames.map((name) => ({ name })),
+  );
 }
 
 async function uploadSelectedImages(workerUrl) {

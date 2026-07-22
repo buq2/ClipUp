@@ -9,6 +9,7 @@ Collect trimmed skydiving video clips from jumpers. Videos are trimmed in the br
 3. ffmpeg.wasm trims videos with `-c copy` (lossless, fast — cuts at nearest keyframes)
 4. Selected files ask the Cloudflare Worker for a Google Drive upload session, then upload directly to a daily `YYYY-MM-DD` folder in Drive
 5. Photo capture mode grabs full-resolution frames from the video (via the "Capture frame" button at the playhead, or by clicking the timeline with "Photo capture mode" toggled on) and uploads them as JPGs to a `photos` subfolder inside the daily folder
+6. Local mode (the "Local mode" toggle next to the upload buttons) skips the server entirely: trimmed clips, captured photos and selected images are downloaded by the browser instead of being uploaded. No Worker URL or token is needed in this mode. The toggle is remembered per browser. Note that saving several files in a row may trigger the browser's "allow multiple downloads" prompt.
 
 ## Setup
 
